@@ -1,8 +1,9 @@
 import fs from 'fs';
 import path from 'path';
-import { STATIC_OFFICIAL_ARTISTS } from '../src/data/artists';
+import { STATIC_OFFICIAL_ARTISTS, ARTISTS } from '../src/data/artists';
 import { NEWS_ARTICLES } from '../src/data/news';
 import { getGroupedFilmography } from '../src/types';
+import { getArtistSlug } from '../src/lib/seo';
 
 export interface StaticActor {
   slug: string;
@@ -62,6 +63,52 @@ export const OFFICIAL_STATIC_ACTORS: StaticActor[] = [
     gender: 'Female',
   },
 ];
+
+/**
+ * Dynamically resolves all static actors across the entire roster.
+ * Any actor added to STATIC_OFFICIAL_ARTISTS or ARTISTS automatically has their
+ * static HTML page, SEO metadata, and JSON-LD schema generated at build time.
+ */
+export function getAllStaticActors(): StaticActor[] {
+  const result: StaticActor[] = [];
+  const seenSlugs = new Set<string>();
+
+  // 1. Maintain official foundation actor records
+  for (const actor of OFFICIAL_STATIC_ACTORS) {
+    result.push(actor);
+    seenSlugs.add(actor.slug);
+  }
+
+  // 2. Dynamically scan all artists in STATIC_OFFICIAL_ARTISTS and ARTISTS
+  const combined = [...STATIC_OFFICIAL_ARTISTS, ...ARTISTS];
+  for (const artist of combined) {
+    const slug = getArtistSlug(artist);
+    if (!slug || seenSlugs.has(slug)) continue;
+
+    seenSlugs.add(slug);
+    const nameKo = artist.nameKo || '소속 배우';
+    const nameEn = (artist.nameEn || 'ARTIST').toUpperCase();
+    const gender = artist.gender === 'Male' ? 'Male' : 'Female';
+    const photo = artist.profileImageUrl || artist.image || 'https://www.tkm.kr/images/about/about-main.jpg';
+    const cleanBio = artist.bio ? artist.bio.replace(/[\r\n]+/g, ' ').trim() : '';
+
+    result.push({
+      slug,
+      nameKo,
+      nameEn,
+      title: `${nameKo} 배우 프로필 | TK매니지먼트`,
+      description: cleanBio
+        ? `${nameKo} 배우의 프로필과 활동 정보를 확인할 수 있습니다. ${cleanBio.slice(0, 110)}`
+        : `${nameKo} 배우의 프로필과 활동 정보를 확인할 수 있습니다. TK매니지먼트 소속 배우 ${nameKo}(TK ${nameKo})의 주요 출연 작품과 캐스팅 정보를 확인하세요.`,
+      canonical: `https://www.tkm.kr/artists/${slug}`,
+      image: photo.startsWith('http') ? photo : `https://www.tkm.kr${photo.startsWith('/') ? '' : '/'}${photo}`,
+      alt: `TK매니지먼트 소속 배우 ${nameKo} 프로필`,
+      gender,
+    });
+  }
+
+  return result;
+}
 
 export interface StaticPageConfig {
   path: string;
@@ -1305,7 +1352,7 @@ export function buildSectionHtml(baseHtml: string, section: StaticPageConfig): s
 /**
  * Main function that generates static HTML files into dist directory
  */
-export function generateStaticPages(distDir: string): void {
+export async function generateStaticPages(distDir: string): Promise<void> {
   console.log(`[TK SEO] Starting static pages generation in: ${distDir}`);
   const indexPath = path.join(distDir, 'index.html');
 
@@ -1316,8 +1363,9 @@ export function generateStaticPages(distDir: string): void {
 
   const baseHtml = fs.readFileSync(indexPath, 'utf-8');
 
-  // 1. Generate Static Actor Pages (4 official actors only)
-  for (const actor of OFFICIAL_STATIC_ACTORS) {
+  // 1. Generate Static Actor Pages (Dynamically for all artists)
+  const allActors = getAllStaticActors();
+  for (const actor of allActors) {
     const actorDir = path.join(distDir, 'artists', actor.slug);
     if (!fs.existsSync(actorDir)) {
       fs.mkdirSync(actorDir, { recursive: true });
@@ -1354,6 +1402,19 @@ export function generateStaticPages(distDir: string): void {
     fs.writeFileSync(sectionHtmlPath, sectionHtml, 'utf-8');
 
     console.log(`[TK SEO] Generated section page: /${section.path}/index.html`);
+  }
+
+  // 3. Dynamically regenerate and sync sitemap.xml
+  try {
+    const sitemapModule = await import('../src/lib/sitemap');
+    const xml = await sitemapModule.getDynamicSitemapXml();
+    const publicSitemap = path.resolve(process.cwd(), 'public', 'sitemap.xml');
+    fs.writeFileSync(publicSitemap, xml, 'utf-8');
+    const distSitemap = path.resolve(distDir, 'sitemap.xml');
+    fs.writeFileSync(distSitemap, xml, 'utf-8');
+    console.log('[TK SEO] Dynamically synced sitemap.xml in public/ and dist/');
+  } catch (sitemapErr) {
+    console.warn('[TK SEO] Sitemap auto-update note:', sitemapErr);
   }
 
   console.log('[TK SEO] Successfully generated all static pre-rendered pages!');

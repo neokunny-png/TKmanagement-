@@ -297,36 +297,283 @@ export function mapSlugToArtistId(slug: string): string {
 
 /**
  * Returns actor-specific SEO metadata strictly matching official specifications
+/**
+ * Generates dynamic SEO metadata for any artist (official or newly added).
+ * If the artist is one of the verified official actors, starts from their official metadata.
+ * For newly added or updated actors, dynamically generates appropriate titles, descriptions,
+ * canonical URLs, OpenGraph images, and Schema.org properties based on the artist's profile data.
  */
-export function getArtistSEOConfig(artistOrSlug: Artist | string): PageSEOConfig | null {
+export function buildActorSEOData(artist: Partial<Artist> | null | undefined): ActorSEOData {
+  if (!artist) {
+    return {
+      nameKo: '소속 배우',
+      nameEn: 'ARTIST',
+      slug: 'artists',
+      title: '소속 배우 프로필 | TK매니지먼트',
+      description: 'TK매니지먼트 소속 배우의 프로필과 활동 정보를 확인할 수 있습니다.',
+      canonical: `${SITE_DOMAIN}/artists`,
+      image: DEFAULT_OG_IMAGE,
+      alt: 'TK매니지먼트 소속 배우',
+      gender: 'Female',
+    };
+  }
+
+  const slug = getArtistSlug(artist as Artist) || (artist.id ? artist.id.replace(/^artist-/, '') : '').toLowerCase().trim();
+  const official = OFFICIAL_ACTORS[slug];
+
+  const nameKo = (artist.nameKo || official?.nameKo || '소속 배우').trim();
+  const nameEn = (artist.nameEn || official?.nameEn || 'ARTIST').trim().toUpperCase();
+  const gender = (artist.gender === 'Male' || official?.gender === 'Male') ? 'Male' : 'Female';
+
+  // Determine photo URL
+  const rawPhoto = artist.profileImageUrl || artist.image || artist.profileImage || null;
+  let photoUrl = official?.image || DEFAULT_OG_IMAGE;
+  if (rawPhoto && (rawPhoto.startsWith('https://') || rawPhoto.startsWith('http://'))) {
+    photoUrl = rawPhoto;
+  } else if (rawPhoto && rawPhoto.startsWith('/')) {
+    photoUrl = `${SITE_DOMAIN}${rawPhoto}`;
+  } else if (slug in OFFICIAL_ACTOR_IMAGES) {
+    photoUrl = `${SITE_DOMAIN}${OFFICIAL_ACTOR_IMAGES[slug]}`;
+  }
+
+  const title = official?.title || `${nameKo} 배우 프로필 | TK매니지먼트`;
+
+  let description = official?.description;
+  if (!description) {
+    if (artist.bio && artist.bio.trim().length > 10) {
+      const cleanBio = artist.bio.replace(/[\r\n]+/g, ' ').trim();
+      description = `${nameKo} 배우의 프로필과 활동 정보를 확인할 수 있습니다. ${cleanBio.slice(0, 110)}${cleanBio.length > 110 ? '...' : ''} TK MANAGEMENT 소속 배우 ${nameKo}의 캐스팅 정보를 확인하세요.`;
+    } else {
+      description = `${nameKo} 배우의 프로필과 활동 정보를 확인할 수 있습니다. TK매니지먼트 소속 배우 ${nameKo}(TK ${nameKo})의 주요 출연 작품과 캐스팅 정보를 확인하세요.`;
+    }
+  }
+
+  const canonical = `${SITE_DOMAIN}/artists/${slug}`;
+  const alt = `TK매니지먼트 소속 배우 ${nameKo} 프로필`;
+
+  return {
+    nameKo,
+    nameEn,
+    slug,
+    title,
+    description,
+    canonical,
+    image: photoUrl,
+    alt,
+    gender,
+  };
+}
+
+/**
+ * Generates Schema.org Person, WebPage / ProfilePage, and BreadcrumbList structured data for an actor
+ */
+export function generateActorJsonLd(artist: Artist | ActorSEOData, extraArtistInfo?: Artist | null): object {
+  const seoData = 'slug' in artist && 'canonical' in artist
+    ? (artist as ActorSEOData)
+    : buildActorSEOData(artist as Artist);
+
+  const artistObj = extraArtistInfo || (('gender' in artist && 'nameKo' in artist && !('canonical' in artist)) ? (artist as Artist) : null);
+
+  return {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Person",
+        "@id": `${seoData.canonical}#person`,
+        "name": seoData.nameKo,
+        "alternateName": [
+          seoData.nameEn,
+          `${seoData.nameKo} 배우`,
+          `TK ${seoData.nameKo}`,
+          `${seoData.nameKo} 프로필`
+        ],
+        "url": seoData.canonical,
+        "image": seoData.image,
+        "jobTitle": "배우 (Actor)",
+        "description": seoData.description,
+        "worksFor": {
+          "@type": "Organization",
+          "@id": `${SITE_DOMAIN}/#organization`,
+          "name": "TK매니지먼트",
+          "alternateName": ["TK MANAGEMENT", "티케이매니지먼트", "tkmanagement", "㈜TK Company"],
+          "url": `${SITE_DOMAIN}/`
+        },
+        ...(artistObj?.birth ? { "birthDate": artistObj.birth.replace(/\./g, '-') } : {}),
+        ...(artistObj?.height ? { "height": `${artistObj.height} cm` } : {}),
+        ...(artistObj?.education ? { "alumniOf": artistObj.education } : {}),
+      },
+      {
+        "@type": "ProfilePage",
+        "@id": `${seoData.canonical}#webpage`,
+        "name": seoData.title,
+        "url": seoData.canonical,
+        "description": seoData.description,
+        "mainEntity": {
+          "@id": `${seoData.canonical}#person`
+        },
+        "isPartOf": {
+          "@type": "WebSite",
+          "@id": `${SITE_DOMAIN}/#website`,
+          "name": "TK매니지먼트",
+          "url": `${SITE_DOMAIN}/`
+        }
+      },
+      {
+        "@type": "BreadcrumbList",
+        "@id": `${seoData.canonical}#breadcrumb`,
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "홈",
+            "item": `${SITE_DOMAIN}/`
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "소속 배우",
+            "item": `${SITE_DOMAIN}/artists`
+          },
+          {
+            "@type": "ListItem",
+            "position": 3,
+            "name": seoData.nameKo,
+            "item": seoData.canonical
+          }
+        ]
+      }
+    ]
+  };
+}
+
+/**
+ * Generates Schema.org ItemList schema for the roster of all artists
+ */
+export function generateArtistsRosterJsonLd(artists: Artist[]): object {
+  const items = artists.map((artist, idx) => {
+    const slug = getArtistSlug(artist);
+    const photo = artist.profileImageUrl || artist.image || artist.profileImage || (slug in OFFICIAL_ACTOR_IMAGES ? `${SITE_DOMAIN}${OFFICIAL_ACTOR_IMAGES[slug]}` : DEFAULT_OG_IMAGE);
+    return {
+      "@type": "ListItem",
+      "position": idx + 1,
+      "item": {
+        "@type": "Person",
+        "name": artist.nameKo,
+        "alternateName": artist.nameEn,
+        "url": `${SITE_DOMAIN}/artists/${slug}`,
+        "image": photo,
+        "jobTitle": "배우 (Actor)",
+        "worksFor": {
+          "@type": "Organization",
+          "name": "TK매니지먼트",
+          "url": `${SITE_DOMAIN}/`
+        }
+      }
+    };
+  });
+
+  return {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "CollectionPage",
+        "@id": `${SITE_DOMAIN}/artists#collection`,
+        "name": "TK매니지먼트 소속 배우",
+        "url": `${SITE_DOMAIN}/artists`,
+        "description": "TK매니지먼트 소속 배우들의 프로필과 활동 정보입니다.",
+        "mainEntity": {
+          "@type": "ItemList",
+          "name": "TK MANAGEMENT 소속 아티스트 명단",
+          "numberOfItems": artists.length,
+          "itemListElement": items
+        }
+      },
+      {
+        "@type": "BreadcrumbList",
+        "@id": `${SITE_DOMAIN}/artists#breadcrumb`,
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "홈",
+            "item": `${SITE_DOMAIN}/`
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "소속 배우",
+            "item": `${SITE_DOMAIN}/artists`
+          }
+        ]
+      }
+    ]
+  };
+}
+
+/**
+ * Returns actor-specific SEO metadata matching official specifications or dynamically generated for new actors
+ */
+export function getArtistSEOConfig(
+  artistOrSlug: Artist | string,
+  availableArtists?: Artist[]
+): PageSEOConfig | null {
   let slug = '';
   let artistObj: Artist | null = null;
 
   if (typeof artistOrSlug === 'string') {
-    slug = artistOrSlug;
+    slug = artistOrSlug.toLowerCase().trim();
+    if (availableArtists && availableArtists.length > 0) {
+      artistObj = availableArtists.find(
+        (a) =>
+          getArtistSlug(a) === slug ||
+          (a.id && a.id.toLowerCase() === slug) ||
+          (a.id && a.id.toLowerCase() === `artist-${slug}`) ||
+          (a.nameKo && a.nameKo === slug)
+      ) || null;
+    }
   } else {
     artistObj = artistOrSlug;
     slug = getArtistSlug(artistOrSlug);
   }
 
-  const officialData = OFFICIAL_ACTORS[slug];
-  if (!officialData) return null;
+  // Check official static actor mapping
+  if (OFFICIAL_ACTORS[slug]) {
+    const officialData = OFFICIAL_ACTORS[slug];
+    const dynamicPhoto = artistObj?.profileImageUrl || artistObj?.image || artistObj?.profileImage;
+    const photoUrl = dynamicPhoto && dynamicPhoto.startsWith('https://') ? dynamicPhoto : officialData.image;
 
-  const dynamicPhoto = artistObj?.profileImageUrl || artistObj?.image || artistObj?.profileImage;
-  const photoUrl = (dynamicPhoto && dynamicPhoto.startsWith('https://')) ? dynamicPhoto : officialData.image;
+    return {
+      title: officialData.title,
+      description: officialData.description,
+      canonical: officialData.canonical,
+      ogTitle: officialData.title,
+      ogDescription: officialData.description,
+      ogUrl: officialData.canonical,
+      ogImage: photoUrl,
+      ogImageAlt: officialData.title,
+      ogType: 'profile',
+      breadcrumbName: officialData.nameKo,
+    };
+  }
 
-  return {
-    title: officialData.title,
-    description: officialData.description,
-    canonical: officialData.canonical,
-    ogTitle: officialData.title,
-    ogDescription: officialData.description,
-    ogUrl: officialData.canonical,
-    ogImage: photoUrl,
-    ogImageAlt: officialData.title,
-    ogType: 'profile',
-    breadcrumbName: officialData.nameKo,
-  };
+  // Dynamic generation for any newly added actor
+  if (artistObj) {
+    const seoData = buildActorSEOData(artistObj);
+    return {
+      title: seoData.title,
+      description: seoData.description,
+      canonical: seoData.canonical,
+      ogTitle: seoData.title,
+      ogDescription: seoData.description,
+      ogUrl: seoData.canonical,
+      ogImage: seoData.image,
+      ogImageAlt: seoData.title,
+      ogType: 'profile',
+      breadcrumbName: seoData.nameKo,
+    };
+  }
+
+  return null;
 }
 
 /**
@@ -376,90 +623,41 @@ function updateDynamicJsonLd(schema: object) {
 /**
  * Applies full technical SEO for any view / artist selection
  */
-export function applyPageSEO(view: string, artistOrSlug?: Artist | string | null) {
+export function applyPageSEO(
+  view: string,
+  artistOrSlug?: Artist | string | null,
+  availableArtists?: Artist[]
+) {
   if (typeof document === 'undefined') return;
 
   let config: PageSEOConfig;
   let dynamicSchema: object | null = null;
 
   if (artistOrSlug) {
-    const slug = typeof artistOrSlug === 'string' ? artistOrSlug : getArtistSlug(artistOrSlug);
+    const actorConfig = getArtistSEOConfig(artistOrSlug, availableArtists);
     const artistObj = typeof artistOrSlug === 'object' ? artistOrSlug : null;
-    const actorConfig = getArtistSEOConfig(artistOrSlug);
 
-    if (actorConfig && OFFICIAL_ACTORS[slug]) {
+    if (actorConfig) {
       config = actorConfig;
-      const official = OFFICIAL_ACTORS[slug];
-      const photoUrl = config.ogImage || official.image;
-
-      // Build Schema.org Person, WebPage, and BreadcrumbList strictly according to specification
-      dynamicSchema = {
-        "@context": "https://schema.org",
-        "@graph": [
-          {
-            "@type": "Person",
-            "@id": `${official.canonical}#person`,
-            "name": official.nameKo,
-            "alternateName": [official.nameEn, `${official.nameKo} 배우`, `TK ${official.nameKo}`, `${official.nameKo} 프로필`],
-            "url": official.canonical,
-            "image": photoUrl,
-            "jobTitle": "배우 (Actor)",
-            "description": official.description,
-            "worksFor": {
-              "@type": "Organization",
-              "@id": `${SITE_DOMAIN}/#organization`,
-              "name": "TK매니지먼트",
-              "alternateName": ["TK MANAGEMENT", "티케이매니지먼트", "tkmanagement", "㈜TK Company"],
-              "url": `${SITE_DOMAIN}/`
-            },
-            ...(artistObj?.birth ? { "birthDate": artistObj.birth.replace(/\./g, '-') } : {}),
-            ...(artistObj?.height ? { "height": `${artistObj.height} cm` } : {}),
-            ...(artistObj?.education ? { "alumniOf": artistObj.education } : {}),
-          },
-          {
-            "@type": "WebPage",
-            "@id": `${official.canonical}#webpage`,
-            "name": official.title,
-            "url": official.canonical,
-            "description": official.description,
-            "isPartOf": {
-              "@type": "WebSite",
-              "@id": `${SITE_DOMAIN}/#website`,
-              "name": "TK매니지먼트",
-              "url": `${SITE_DOMAIN}/`
-            }
-          },
-          {
-            "@type": "BreadcrumbList",
-            "@id": `${official.canonical}#breadcrumb`,
-            "itemListElement": [
-              {
-                "@type": "ListItem",
-                "position": 1,
-                "name": "홈",
-                "item": `${SITE_DOMAIN}/`
-              },
-              {
-                "@type": "ListItem",
-                "position": 2,
-                "name": "소속 배우",
-                "item": `${SITE_DOMAIN}/artists`
-              },
-              {
-                "@type": "ListItem",
-                "position": 3,
-                "name": official.nameKo,
-                "item": official.canonical
-              }
-            ]
-          }
-        ]
-      };
+      dynamicSchema = generateActorJsonLd(artistObj || {
+        nameKo: actorConfig.breadcrumbName || '배우',
+        nameEn: 'ARTIST',
+        slug: typeof artistOrSlug === 'string' ? artistOrSlug : getArtistSlug(artistOrSlug),
+        title: actorConfig.title,
+        description: actorConfig.description,
+        canonical: actorConfig.canonical,
+        image: actorConfig.ogImage || DEFAULT_OG_IMAGE,
+        alt: actorConfig.ogImageAlt || actorConfig.title,
+        gender: 'Female',
+      }, artistObj);
     } else {
       // Unknown actor slug -> 404 SEO
       config = SEO_PAGE_CONFIGS.notFound;
       dynamicSchema = null;
     }
+  } else if (view === 'artists' && availableArtists && availableArtists.length > 0) {
+    config = SEO_PAGE_CONFIGS.artists;
+    dynamicSchema = generateArtistsRosterJsonLd(availableArtists);
   } else {
     config = SEO_PAGE_CONFIGS[view] || SEO_PAGE_CONFIGS.home;
 

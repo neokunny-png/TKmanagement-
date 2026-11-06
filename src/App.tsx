@@ -49,59 +49,51 @@ export function resolveInitialRoute(): {
       return { slug: null, artist: null, isNotFound: false, activeSection: 'artists' };
     }
 
-    if (isOfficialSlug(rawSlug)) {
-      const canonicalId = mapSlugToArtistId(rawSlug);
-      const cached = getCachedArtistBySlug(rawSlug);
-      const staticMatch = STATIC_OFFICIAL_ARTISTS.find(
-        a => getArtistSlug(a) === rawSlug || a.id === canonicalId
-      );
-      if (staticMatch) {
-        const mergedInitial: Artist = cached
-          ? {
-              ...staticMatch,
-              ...cached,
-              id: staticMatch.id,
-              nameKo: staticMatch.nameKo,
-              nameEn: staticMatch.nameEn,
-              galleryImages:
-                cached.galleryImages && cached.galleryImages.length > 0
-                  ? cached.galleryImages
-                  : staticMatch.galleryImages || [],
-            }
-          : staticMatch;
-        return { slug: rawSlug, artist: mergedInitial, isNotFound: false, activeSection: 'artists' };
-      }
-
-      if (cached) {
-        return { slug: rawSlug, artist: cached, isNotFound: false, activeSection: 'artists' };
-      }
-
-      // 3. Exact verified official fallback
-      const official = OFFICIAL_ACTORS[rawSlug];
-      if (official) {
-        const initialArtist: Artist = {
-          id: canonicalId || `artist-${rawSlug}`,
-          nameKo: official.nameKo,
-          nameEn: official.nameEn,
-          profileImageUrl: official.image,
-          image: official.image,
-          gender: official.gender,
-          bio: official.description,
-          filmography: [],
-          galleryImages: [],
-          isActive: true,
-        };
-        return { slug: rawSlug, artist: initialArtist, isNotFound: false, activeSection: 'artists' };
-      }
-    } else {
-      const cached = getCachedArtistBySlug(rawSlug);
-      if (cached) {
-        return { slug: rawSlug, artist: cached, isNotFound: false, activeSection: 'artists' };
-      }
+    const canonicalId = mapSlugToArtistId(rawSlug);
+    const cached = getCachedArtistBySlug(rawSlug);
+    const staticMatch = STATIC_OFFICIAL_ARTISTS.find(
+      a => getArtistSlug(a) === rawSlug || a.id === canonicalId || a.id === `artist-${rawSlug}` || a.id === rawSlug
+    );
+    if (staticMatch) {
+      const mergedInitial: Artist = cached
+        ? {
+            ...staticMatch,
+            ...cached,
+            id: staticMatch.id,
+            nameKo: staticMatch.nameKo,
+            nameEn: staticMatch.nameEn,
+            galleryImages:
+              cached.galleryImages && cached.galleryImages.length > 0
+                ? cached.galleryImages
+                : staticMatch.galleryImages || [],
+          }
+        : staticMatch;
+      return { slug: rawSlug, artist: mergedInitial, isNotFound: false, activeSection: 'artists' };
     }
 
-    // Unofficial or non-existent actor slug -> strictly 404
-    return { slug: rawSlug, artist: null, isNotFound: true, activeSection: 'artists' };
+    if (cached) {
+      return { slug: rawSlug, artist: cached, isNotFound: false, activeSection: 'artists' };
+    }
+
+    const official = OFFICIAL_ACTORS[rawSlug];
+    if (official) {
+      const initialArtist: Artist = {
+        id: canonicalId || `artist-${rawSlug}`,
+        nameKo: official.nameKo,
+        nameEn: official.nameEn,
+        profileImageUrl: official.image,
+        image: official.image,
+        gender: official.gender,
+        bio: official.description,
+        filmography: [],
+        galleryImages: [],
+        isActive: true,
+      };
+      return { slug: rawSlug, artist: initialArtist, isNotFound: false, activeSection: 'artists' };
+    }
+
+    // For newly added actors not yet in static/cache, allow subscription to resolve it seamlessly
+    return { slug: rawSlug, artist: null, isNotFound: false, activeSection: 'artists' };
   }
 
   // 2. Legacy hash #artist/...
@@ -406,22 +398,30 @@ export default function App() {
     }
 
     if (selectedArtist) {
-      applyPageSEO('artist', selectedArtist);
+      applyPageSEO('artist', selectedArtist, artists);
       return;
     }
 
     const pathname = typeof window !== 'undefined' ? window.location.pathname.replace(/\/$/, '') || '/' : '/';
     if (pathname.startsWith('/artists/')) {
-      const slug = pathname.replace('/artists/', '').trim();
-      if (isOfficialSlug(slug)) {
-        applyPageSEO('artist', slug);
+      const slug = pathname.replace('/artists/', '').trim().toLowerCase();
+      const matched =
+        artists.find(
+          (a) =>
+            getArtistSlug(a) === slug ||
+            (a.id && a.id.toLowerCase() === `artist-${slug}`) ||
+            (a.id && a.id.toLowerCase() === slug)
+        ) || getCachedArtistBySlug(slug);
+
+      if (matched || isOfficialSlug(slug)) {
+        applyPageSEO('artist', matched || slug, artists);
         return;
       }
     }
 
     const view = activeMobileView !== 'home' ? activeMobileView : (canonicalView || 'home');
-    applyPageSEO(view, null);
-  }, [selectedArtist, activeMobileView, canonicalView, isNotFound]);
+    applyPageSEO(view, null, artists);
+  }, [selectedArtist, activeMobileView, canonicalView, isNotFound, artists]);
 
   // Real-time Firestore Subscriptions
   useEffect(() => {
@@ -437,16 +437,20 @@ export default function App() {
       setSelectedArtist((prev) => {
         if (!prev) {
           const currentRoute = resolveInitialRoute();
-          if (currentRoute.slug && isOfficialSlug(currentRoute.slug)) {
+          if (currentRoute.slug) {
             const canonicalId = mapSlugToArtistId(currentRoute.slug);
-            return (
-              updatedArtists.find(
-                (a) =>
-                  a.id === canonicalId ||
-                  getArtistSlug(a) === currentRoute.slug ||
-                  (a.nameKo && currentRoute.slug!.includes(a.nameKo))
-              ) || null
+            const found = updatedArtists.find(
+              (a) =>
+                a.id === canonicalId ||
+                getArtistSlug(a) === currentRoute.slug ||
+                (a.id && a.id.replace(/^artist-/, '').toLowerCase() === currentRoute.slug) ||
+                (a.nameKo && a.nameKo.toLowerCase() === currentRoute.slug) ||
+                (a.nameKo && currentRoute.slug!.includes(a.nameKo))
             );
+            if (found) {
+              setIsNotFound(false);
+              return found;
+            }
           }
           return null;
         }
@@ -570,6 +574,14 @@ export default function App() {
             return;
           }
         } else {
+          const found = artists.find(
+            a => a.id === slug || a.id === `artist-${slug}` || getArtistSlug(a) === slug || (a.nameKo && a.nameKo.toLowerCase() === slug)
+          ) || getCachedArtistBySlug(slug);
+          if (found) {
+            setIsNotFound(false);
+            setSelectedArtist(found);
+            return;
+          }
           setSelectedArtist(null);
           setIsNotFound(true);
           return;

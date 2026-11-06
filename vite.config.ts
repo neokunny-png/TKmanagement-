@@ -6,7 +6,7 @@ import {
   generateStaticPages,
   buildActorHtml,
   buildSectionHtml,
-  OFFICIAL_STATIC_ACTORS,
+  getAllStaticActors,
   STATIC_SECTIONS,
 } from './scripts/generate-static-pages';
 
@@ -15,7 +15,8 @@ function seoPrerenderPlugin() {
     name: 'seo-prerender-plugin',
     transformIndexHtml(html: string, ctx: any) {
       const url = ctx?.originalUrl || ctx?.path || '';
-      for (const actor of OFFICIAL_STATIC_ACTORS) {
+      const allActors = getAllStaticActors();
+      for (const actor of allActors) {
         if (url.includes(`/artists/${actor.slug}`)) {
           return buildActorHtml(html, actor);
         }
@@ -27,14 +28,34 @@ function seoPrerenderPlugin() {
       }
       return html;
     },
-    closeBundle() {
+    async closeBundle() {
       const distDir = path.resolve(__dirname, 'dist');
       try {
-        generateStaticPages(distDir);
+        await generateStaticPages(distDir);
       } catch (err) {
         console.error('[TK SEO] closeBundle static generation note:', err);
       }
     },
+  };
+}
+
+function dynamicSitemapPlugin() {
+  return {
+    name: 'dynamic-sitemap-plugin',
+    configureServer(server: any) {
+      server.middlewares.use('/sitemap.xml', async (_req: any, res: any) => {
+        try {
+          const { getDynamicSitemapXml } = await import('./src/lib/sitemap');
+          const xml = await getDynamicSitemapXml();
+          res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+          res.statusCode = 200;
+          res.end(xml);
+        } catch (err: any) {
+          res.statusCode = 500;
+          res.end(err?.message || 'Error generating sitemap');
+        }
+      });
+    }
   };
 }
 
@@ -81,13 +102,16 @@ function emailNotificationPlugin() {
 
 export default defineConfig(() => {
   return {
-    plugins: [react(), tailwindcss(), emailNotificationPlugin(), seoPrerenderPlugin()],
+    plugins: [react(), tailwindcss(), emailNotificationPlugin(), dynamicSitemapPlugin(), seoPrerenderPlugin()],
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
       },
     },
     server: {
+      port: 3000,
+      host: '0.0.0.0',
+      strictPort: true,
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modifyâfile watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',
