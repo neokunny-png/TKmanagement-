@@ -1,9 +1,14 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { X, Download, Play, Mail, Instagram, ChevronRight, ChevronLeft, Film, GraduationCap } from 'lucide-react';
+import { X, Download, Play, Mail, Instagram, ChevronRight, ChevronLeft, Film, GraduationCap, Loader2, AlertCircle } from 'lucide-react';
 import { Artist, getGroupedFilmography } from '../types';
 import { getArtistSlug, OFFICIAL_ACTORS } from '../lib/seo';
-import { resolveArtistRepresentativeImage, isValidArtistImageUrl } from '../utils/artistImageResolver';
+import { resolveArtistRepresentativeImage } from '../utils/artistImageResolver';
 import { getActorStaticImage } from './ArtistsSection';
+import {
+  collectDownloadableArtistPhotos,
+  downloadSingleActorPhotoAsJpg,
+  DownloadableActorPhoto,
+} from '../utils/photoDownload';
 
 interface ArtistModalProps {
   artist: Artist | null;
@@ -27,12 +32,15 @@ export const ArtistModal: React.FC<ArtistModalProps> = ({
   const [isPhotoHovered, setIsPhotoHovered] = useState(false);
   const [isTouchControlsVisible, setIsTouchControlsVisible] = useState(false);
   const [renderedPhotoWidth, setRenderedPhotoWidth] = useState<number | null>(null);
+  const [downloadingPhotoId, setDownloadingPhotoId] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
 
   // Touch swipe tracking for mobile & photo width measurement
   const touchStartXRef = useRef<number | null>(null);
   const touchStartYRef = useRef<number | null>(null);
   const touchHideTimerRef = useRef<number | null>(null);
   const photoImgRef = useRef<HTMLImageElement | null>(null);
+  const scrollBodyRef = useRef<HTMLDivElement | null>(null);
 
   const slug = artist ? getArtistSlug(artist) : '';
   const official = slug ? OFFICIAL_ACTORS[slug] : undefined;
@@ -40,32 +48,21 @@ export const ArtistModal: React.FC<ArtistModalProps> = ({
   const profilePhoto = artist ? (resolveArtistRepresentativeImage(artist) || staticOfficialImage || '') : '';
 
   // Build full photo list: main profile photo + any additional gallery photos (preserving admin order)
-  const allPhotos: Array<{ id: string; url: string }> = [];
-  if (artist) {
-    if (profilePhoto) {
-      allPhotos.push({ id: 'main-profile', url: profilePhoto });
-    }
-    if (Array.isArray(artist.galleryImages)) {
-      const sortedGallery = [...artist.galleryImages].sort((a, b) => {
-        const orderA = typeof a?.order === 'number' ? a.order : 0;
-        const orderB = typeof b?.order === 'number' ? b.order : 0;
-        return orderA - orderB;
-      });
-      sortedGallery.forEach((img, idx) => {
-        if (img && img.url && isValidArtistImageUrl(img.url)) {
-          allPhotos.push({
-            id: img.id || `gallery-${idx}`,
-            url: img.url,
-          });
-        }
-      });
-    }
-  }
+  const downloadablePhotos: DownloadableActorPhoto[] = artist
+    ? collectDownloadableArtistPhotos(artist, staticOfficialImage)
+    : [];
+  const allPhotos: Array<{ id: string; url: string }> = downloadablePhotos.map((p) => ({
+    id: p.id,
+    url: p.url,
+  }));
 
   const totalPhotos = allPhotos.length;
   const safePhotoIdx = activePhotoIdx >= 0 && activePhotoIdx < totalPhotos ? activePhotoIdx : 0;
   const currentPhotoObj = allPhotos[safePhotoIdx] || allPhotos[0];
+  const currentDownloadPhotoObj = downloadablePhotos[safePhotoIdx] || downloadablePhotos[0] || null;
   const currentPhoto = currentPhotoObj?.url || profilePhoto || null;
+  const profileDownloadPhoto = downloadablePhotos.find((p) => p.isProfile) || null;
+  const galleryDownloadPhotos = downloadablePhotos.filter((p) => !p.isProfile);
 
   const updateMeasuredPhotoWidth = useCallback(() => {
     if (photoImgRef.current) {
@@ -82,6 +79,8 @@ export const ArtistModal: React.FC<ArtistModalProps> = ({
     setIsPhotoHovered(false);
     setIsTouchControlsVisible(false);
     setShowVideoPlayer(false);
+    setDownloadingPhotoId(null);
+    setDownloadError(null);
   }, [artist?.id, profilePhoto]);
 
   useEffect(() => {
@@ -140,7 +139,32 @@ export const ArtistModal: React.FC<ArtistModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [artist, showVideoPlayer, totalPhotos, goToPrevPhoto, goToNextPhoto, onClose]);
 
-  if (!artist) return null;
+  if (!artist || artist.isActive === false) return null;
+
+  const handleDownloadSinglePhoto = async (photo: DownloadableActorPhoto, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    if (!artist || downloadingPhotoId) return;
+
+    setDownloadError(null);
+    setDownloadingPhotoId(photo.id);
+    try {
+      await downloadSingleActorPhotoAsJpg(artist, photo);
+    } catch (err: any) {
+      console.error('[TK Download] Single photo download error:', err);
+      setDownloadError(err?.message || '사진을 JPG로 다운로드하는 중 오류가 발생했습니다.');
+    } finally {
+      setDownloadingPhotoId(null);
+    }
+  };
+
+  const handleSelectPhotoForLightbox = (photoId: string) => {
+    const idx = downloadablePhotos.findIndex((p) => p.id === photoId);
+    if (idx >= 0) {
+      setActivePhotoIdx(idx);
+      setImgError(false);
+      scrollBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
 
   const handlePrevPhoto = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -263,6 +287,7 @@ export const ArtistModal: React.FC<ArtistModalProps> = ({
 
         {/* Modal Single Unified Scroll Area: Large Photo Lightbox Stage at Top + Profile Details Below */}
         <div
+          ref={scrollBodyRef}
           id="artist-modal-scroll-body"
           className="overflow-y-auto flex-1 overscroll-contain touch-scroll min-h-0"
           style={{ WebkitOverflowScrolling: 'touch' }}
@@ -270,10 +295,10 @@ export const ArtistModal: React.FC<ArtistModalProps> = ({
             if (e.target === e.currentTarget) onClose();
           }}
         >
-          {/* 1. Primary Full-Screen Photo Lightbox Stage (85~88% viewport height on PC, object-contain, zero cropping, no zoom) */}
+          {/* 1. Primary Full-Screen Photo Lightbox Stage (object-contain, zero cropping, no zoom, non-overlapping download bar) */}
           <div
             id="artist-photo-lightbox"
-            className="relative w-full min-h-[82dvh] sm:min-h-[88dvh] flex items-center justify-center px-2 sm:px-8 py-2 sm:py-3 select-none bg-black overflow-hidden"
+            className="relative w-full min-h-[82dvh] sm:min-h-[88dvh] flex flex-col items-center justify-center px-2 sm:px-8 py-3 sm:py-4 select-none bg-black overflow-hidden"
             onMouseEnter={() => setIsPhotoHovered(true)}
             onMouseLeave={() => setIsPhotoHovered(false)}
             onTouchStart={handleTouchStart}
@@ -312,7 +337,7 @@ export const ArtistModal: React.FC<ArtistModalProps> = ({
                   onClick={(e) => {
                     e.stopPropagation();
                   }}
-                  className="max-h-[82dvh] sm:max-h-[88dvh] max-w-[94vw] sm:max-w-[86vw] w-auto h-auto object-contain select-none block"
+                  className="max-h-[74dvh] sm:max-h-[80dvh] max-w-[94vw] sm:max-w-[86vw] w-auto h-auto object-contain select-none block"
                   loading="eager"
                   decoding="async"
                 />
@@ -341,6 +366,69 @@ export const ArtistModal: React.FC<ArtistModalProps> = ({
                 </button>
               )}
             </div>
+
+            {/* Non-overlapping Compact Download Button under Lightbox Photo */}
+            {currentDownloadPhotoObj && !imgError && (
+              <div
+                style={
+                  renderedPhotoWidth
+                    ? { width: `${Math.max(renderedPhotoWidth, 240)}px`, maxWidth: '94vw' }
+                    : { maxWidth: '94vw' }
+                }
+                className="mt-2.5 flex items-center justify-between gap-2"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <span className="text-[10px] font-mono text-gray-500 tracking-wider uppercase">
+                  {totalPhotos > 1 ? `${safePhotoIdx + 1} / ${totalPhotos}` : ''}
+                </span>
+
+                <button
+                  id="btn-lightbox-download-jpg"
+                  type="button"
+                  disabled={Boolean(downloadingPhotoId)}
+                  onClick={(e) => handleDownloadSinglePhoto(currentDownloadPhotoObj, e)}
+                  className="inline-flex items-center justify-center gap-1.5 bg-[#111319] hover:bg-[#182A47] disabled:opacity-50 text-white/90 hover:text-white px-2.5 py-1 text-[10px] font-mono font-semibold tracking-wider uppercase transition-colors cursor-pointer"
+                >
+                  {downloadingPhotoId === currentDownloadPhotoObj.id ? (
+                    <>
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      <span>DOWNLOADING...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Download className="w-3 h-3" />
+                      <span>DOWNLOAD JPG</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+
+            {downloadError && (
+              <div
+                role="alert"
+                style={
+                  renderedPhotoWidth
+                    ? { width: `${Math.max(renderedPhotoWidth, 240)}px`, maxWidth: '94vw' }
+                    : { maxWidth: '94vw' }
+                }
+                className="mt-2 p-2.5 bg-red-950/80 border border-red-700/70 text-red-100 text-[11px] flex items-center justify-between gap-2"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="w-3.5 h-3.5 text-red-300 shrink-0" />
+                  <span>{downloadError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDownloadError(null)}
+                  className="text-red-300 hover:text-white shrink-0 cursor-pointer"
+                  aria-label="오류 안내 닫기"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
           </div>
 
           {/* 2. Actor Profile Information Below the Large Photo (Matched to photo width, only renders real existing data) */}
@@ -440,6 +528,121 @@ export const ArtistModal: React.FC<ArtistModalProps> = ({
                         <span className="text-xs sm:text-sm text-gray-200 font-medium">
                           {artist.education}
                         </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Individual Photo JPG Downloads (Representative Profile + Gallery Photos) */}
+              {downloadablePhotos.length > 0 && (
+                <div id="artist-photo-download-section" className="pt-6 border-t border-white/10 space-y-6">
+                  {downloadError && (
+                    <div
+                      role="alert"
+                      className="p-3 bg-red-950/60 border border-red-800/60 text-red-100 text-xs flex items-start justify-between gap-3"
+                    >
+                      <div className="flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 text-red-300 shrink-0 mt-0.5" />
+                        <span className="leading-relaxed">{downloadError}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setDownloadError(null)}
+                        className="text-red-300 hover:text-white shrink-0 cursor-pointer"
+                        aria-label="오류 안내 닫기"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Representative Profile Photo */}
+                  {profileDownloadPhoto && (
+                    <div className="space-y-2">
+                      <span className="text-[10px] font-mono tracking-widest text-gray-400 uppercase font-semibold block">
+                        PROFILE
+                      </span>
+                      <div className="w-full max-w-[200px] flex flex-col">
+                        <button
+                          type="button"
+                          onClick={() => handleSelectPhotoForLightbox(profileDownloadPhoto.id)}
+                          className="w-full aspect-[3/4] bg-black overflow-hidden flex items-center justify-center cursor-pointer opacity-95 hover:opacity-100 transition-opacity"
+                        >
+                          <img
+                            src={profileDownloadPhoto.url}
+                            alt={`${artist.nameKo} 대표 프로필 사진`}
+                            className="w-full h-full object-contain select-none"
+                            loading="lazy"
+                            decoding="async"
+                          />
+                        </button>
+                        <button
+                          id="btn-download-profile-jpg"
+                          type="button"
+                          disabled={Boolean(downloadingPhotoId)}
+                          onClick={(e) => handleDownloadSinglePhoto(profileDownloadPhoto, e)}
+                          className="w-full mt-1.5 inline-flex items-center justify-center gap-1.5 bg-[#141824] hover:bg-[#182A47] disabled:opacity-50 text-white/90 hover:text-white px-2.5 py-1.5 text-[10px] font-mono font-semibold tracking-wider uppercase transition-colors cursor-pointer"
+                        >
+                          {downloadingPhotoId === profileDownloadPhoto.id ? (
+                            <>
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                              <span>DOWNLOADING...</span>
+                            </>
+                          ) : (
+                            <>
+                              <Download className="w-3 h-3" />
+                              <span>DOWNLOAD JPG</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Additional Gallery Photos */}
+                  {galleryDownloadPhotos.length > 0 && (
+                    <div className="space-y-2">
+                      <span className="text-[10px] font-mono tracking-widest text-gray-400 uppercase font-semibold block">
+                        PHOTO GALLERY
+                      </span>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
+                        {galleryDownloadPhotos.map((photo, idx) => (
+                          <div key={photo.id} className="flex flex-col">
+                            <button
+                              type="button"
+                              onClick={() => handleSelectPhotoForLightbox(photo.id)}
+                              className="w-full aspect-[3/4] bg-black overflow-hidden flex items-center justify-center cursor-pointer opacity-95 hover:opacity-100 transition-opacity"
+                            >
+                              <img
+                                src={photo.url}
+                                alt={`${artist.nameKo} 프로필 사진 ${idx + 1}`}
+                                className="w-full h-full object-contain select-none"
+                                loading="lazy"
+                                decoding="async"
+                              />
+                            </button>
+                            <button
+                              id={`btn-download-gallery-jpg-${idx + 1}`}
+                              type="button"
+                              disabled={Boolean(downloadingPhotoId)}
+                              onClick={(e) => handleDownloadSinglePhoto(photo, e)}
+                              className="w-full mt-1.5 inline-flex items-center justify-center gap-1.5 bg-[#141824] hover:bg-[#182A47] disabled:opacity-50 text-white/90 hover:text-white px-2.5 py-1.5 text-[10px] font-mono font-semibold tracking-wider uppercase transition-colors cursor-pointer"
+                            >
+                              {downloadingPhotoId === photo.id ? (
+                                <>
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                  <span>DOWNLOADING...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Download className="w-3 h-3" />
+                                  <span>DOWNLOAD JPG</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        ))}
                       </div>
                     </div>
                   )}

@@ -203,21 +203,7 @@ export function compressImage(
  * gracefully returns the optimized compressed data URL so actor data is never lost.
  */
 export async function uploadArtistPhoto(artistId: string, fileOrBlob: File | Blob): Promise<string> {
-  console.log(`[TK] 3. Optimizing and uploading photo (ID: ${artistId}, Initial Size: ${fileOrBlob.size} bytes)`);
-  
-  let optimizedBlob: Blob = fileOrBlob;
-  let optimizedDataUrl: string = '';
-  try {
-    const compressed = await compressImage(fileOrBlob, 900, 0.8);
-    optimizedBlob = compressed.blob;
-    optimizedDataUrl = compressed.dataUrl;
-    console.log(`[TK] Photo compressed to: ${(optimizedBlob.size / 1024).toFixed(1)} KB`);
-  } catch (compErr) {
-    console.warn('Compression note:', compErr);
-    try {
-      optimizedDataUrl = await readBlobAsDataUrl(fileOrBlob);
-    } catch {}
-  }
+  console.log(`[TK] 3. Uploading original photo (ID: ${artistId}, Initial Size: ${fileOrBlob.size} bytes)`);
 
   const cleanId = getCanonicalArtistId(artistId);
 
@@ -227,18 +213,19 @@ export async function uploadArtistPhoto(artistId: string, fileOrBlob: File | Blo
     const storageRef = ref(storage, storagePath);
 
     const metadata = {
-      contentType: 'image/jpeg',
+      contentType: fileOrBlob.type || 'image/jpeg',
       cacheControl: 'public, max-age=31536000',
     };
 
     try {
-      const uploadPromise = uploadBytes(storageRef, optimizedBlob, metadata);
+      const uploadTimeoutMs = fileOrBlob.size > 1024 * 1024 ? 15000 : 6000;
+      const uploadPromise = uploadBytes(storageRef, fileOrBlob, metadata);
       const timeoutPromise = new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('Storage upload timeout')), 3500)
+        setTimeout(() => reject(new Error('Storage upload timeout')), uploadTimeoutMs)
       );
 
       const uploadResult = await Promise.race([uploadPromise, timeoutPromise]);
-      console.log('[TK] 4. Firebase Storage upload completed successfully');
+      console.log('[TK] 4. Firebase Storage original upload completed successfully');
       const downloadUrl = await getDownloadURL(uploadResult.ref);
       console.log('[TK] 5. Storage Download URL generated:', downloadUrl);
       return downloadUrl;
@@ -250,6 +237,18 @@ export async function uploadArtistPhoto(artistId: string, fileOrBlob: File | Blo
     }
   }
 
+  let optimizedDataUrl = '';
+  try {
+    const compressed = await compressImage(fileOrBlob, 900, 0.8);
+    optimizedDataUrl = compressed.dataUrl;
+    console.log(`[TK] Photo compressed for Firestore fallback: ${(compressed.blob.size / 1024).toFixed(1)} KB`);
+  } catch (compErr) {
+    console.warn('Compression note:', compErr);
+    try {
+      optimizedDataUrl = await readBlobAsDataUrl(fileOrBlob);
+    } catch {}
+  }
+
   if (optimizedDataUrl && isValidArtistImageUrl(optimizedDataUrl)) {
     return optimizedDataUrl;
   }
@@ -259,8 +258,8 @@ export async function uploadArtistPhoto(artistId: string, fileOrBlob: File | Blo
 
 /**
  * Upload an additional gallery photo to Firebase Storage at `artists/{artistId}/gallery/{photoId}.jpg`.
- * If Firebase Storage throws `storage/retry-limit-exceeded` or bucket is unreachable,
- * seamlessly falls back to the optimized compressed data URL so gallery uploads always succeed.
+ * Uploads original resolution file to Firebase Storage when reachable;
+ * seamlessly falls back to the optimized compressed data URL if bucket is unreachable.
  * Returns the photo metadata { id, url, order, createdAt }.
  */
 export async function uploadArtistGalleryPhoto(
@@ -281,39 +280,26 @@ export async function uploadArtistGalleryPhoto(
     `[TK Gallery] Uploading gallery image (Artist: ${cleanId}, Photo: ${photoId}, OriginalSize: ${fileOrBlob.size} bytes)`
   );
 
-  let optimizedBlob: Blob = fileOrBlob;
-  let optimizedDataUrl: string = '';
-  try {
-    const compressed = await compressImage(fileOrBlob, 960, 0.8);
-    optimizedBlob = compressed.blob;
-    optimizedDataUrl = compressed.dataUrl;
-    console.log(`[TK Gallery] Compressed gallery image to ${(optimizedBlob.size / 1024).toFixed(1)} KB`);
-  } catch (compErr) {
-    console.warn('Gallery compression note:', compErr);
-    try {
-      optimizedDataUrl = await readBlobAsDataUrl(fileOrBlob);
-    } catch {}
-  }
-
   if (!isStorageBucketUnreachable) {
     await ensureFirebaseAuth();
     const storagePath = `artists/${cleanId}/gallery/${photoId}.jpg`;
     const storageRef = ref(storage, storagePath);
 
     const metadata = {
-      contentType: 'image/jpeg',
+      contentType: fileOrBlob.type || 'image/jpeg',
       cacheControl: 'public, max-age=31536000',
     };
 
     try {
-      const uploadPromise = uploadBytes(storageRef, optimizedBlob, metadata);
+      const uploadTimeoutMs = fileOrBlob.size > 1024 * 1024 ? 15000 : 6000;
+      const uploadPromise = uploadBytes(storageRef, fileOrBlob, metadata);
       const timeoutPromise = new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('Storage upload timeout')), 3500)
+        setTimeout(() => reject(new Error('Storage upload timeout')), uploadTimeoutMs)
       );
 
       const uploadResult = await Promise.race([uploadPromise, timeoutPromise]);
       const downloadUrl = await getDownloadURL(uploadResult.ref);
-      console.log('[TK Gallery] Gallery image uploaded to Storage successfully:', downloadUrl);
+      console.log('[TK Gallery] Original gallery image uploaded to Storage successfully:', downloadUrl);
       return {
         id: photoId,
         url: downloadUrl,
@@ -326,6 +312,18 @@ export async function uploadArtistGalleryPhoto(
         `[TK Gallery] Firebase Storage unavailable (${error?.code || error?.message || 'timeout'}), falling back to optimized image data URL.`
       );
     }
+  }
+
+  let optimizedDataUrl = '';
+  try {
+    const compressed = await compressImage(fileOrBlob, 960, 0.8);
+    optimizedDataUrl = compressed.dataUrl;
+    console.log(`[TK Gallery] Compressed gallery image for Firestore fallback to ${(compressed.blob.size / 1024).toFixed(1)} KB`);
+  } catch (compErr) {
+    console.warn('Gallery compression note:', compErr);
+    try {
+      optimizedDataUrl = await readBlobAsDataUrl(fileOrBlob);
+    } catch {}
   }
 
   if (optimizedDataUrl && isValidArtistImageUrl(optimizedDataUrl)) {
@@ -343,9 +341,22 @@ export async function uploadArtistGalleryPhoto(
 /**
  * Safely delete an artist's gallery photo from Firebase Storage
  */
-export async function deleteArtistGalleryPhoto(artistId: string, photoId: string): Promise<void> {
+export async function deleteArtistGalleryPhoto(
+  artistId: string,
+  photoId: string,
+  photoUrl?: string
+): Promise<void> {
   if (isStorageBucketUnreachable) return;
   try {
+    if (
+      photoUrl &&
+      (photoUrl.includes('firebasestorage.googleapis.com') ||
+        photoUrl.includes('firebasestorage.app'))
+    ) {
+      await deleteObject(ref(storage, photoUrl));
+      console.log(`[TK Gallery] Deleted gallery photo from Storage by URL: ${photoId}`);
+      return;
+    }
     const cleanId = getCanonicalArtistId(artistId);
     const storageRef = ref(storage, `artists/${cleanId}/gallery/${photoId}.jpg`);
     await deleteObject(storageRef);
@@ -488,6 +499,8 @@ export async function saveArtistToDb(
     }
   } else if (!isValidArtistImageUrl(finalProfileImageUrl)) {
     finalProfileImageUrl = null;
+    // Remove stale Storage object if representative photo was explicitly cleared
+    deleteArtistPhoto(cleanId).catch(() => {});
   }
 
   // Step 2: Prepare clean Firestore payload

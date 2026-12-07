@@ -637,6 +637,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     );
 
     const currentGallery = editingArtist.galleryImages ? [...editingArtist.galleryImages] : [];
+    const targetPhoto = currentGallery.find(p => p.id === photoId);
     const filtered = currentGallery
       .filter(p => p.id !== photoId)
       .map((item, idx) => ({ ...item, order: idx }));
@@ -647,7 +648,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }) : null);
 
     // Delete in background from storage
-    deleteArtistGalleryPhoto(artistId, photoId).catch(err => {
+    deleteArtistGalleryPhoto(artistId, photoId, targetPhoto?.url).catch(err => {
       console.warn('Storage deletion background note:', err);
     });
 

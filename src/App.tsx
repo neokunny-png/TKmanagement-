@@ -71,7 +71,7 @@ export function resolveInitialRoute(): {
       return { slug: rawSlug, artist: mergedInitial, isNotFound: false, activeSection: 'artists' };
     }
 
-    if (cached) {
+    if (cached && cached.isActive !== false) {
       return { slug: rawSlug, artist: cached, isNotFound: false, activeSection: 'artists' };
     }
 
@@ -247,6 +247,11 @@ export default function App() {
           a => a.id === canonicalId || getArtistSlug(a) === slug || (a.nameKo && slug.includes(a.nameKo))
         );
         if (found) {
+          if (found.isActive === false) {
+            setSelectedArtist(null);
+            setIsNotFound(true);
+            return;
+          }
           setSelectedArtist(found);
           setActiveSection('artists');
           return;
@@ -280,13 +285,13 @@ export default function App() {
         const found = artists.find(
           a => a.id === slug || a.id === `artist-${slug}` || getArtistSlug(a) === slug || (a.nameKo && slug.includes(a.nameKo))
         );
-        if (found) {
+        if (found && found.isActive !== false) {
           setIsNotFound(false);
           setSelectedArtist(found);
           setActiveSection('artists');
           return;
         }
-        // Unknown actor slug or non-official actor -> 404
+        // Unknown actor slug or private actor -> 404
         setSelectedArtist(null);
         setIsNotFound(true);
         return;
@@ -433,7 +438,7 @@ export default function App() {
       }
       setArtists(updatedArtists);
 
-      // Keep selectedArtist synchronized with fresh Firestore data
+      // Keep selectedArtist synchronized with fresh Firestore data (block private actors)
       setSelectedArtist((prev) => {
         if (!prev) {
           const currentRoute = resolveInitialRoute();
@@ -448,6 +453,10 @@ export default function App() {
                 (a.nameKo && currentRoute.slug!.includes(a.nameKo))
             );
             if (found) {
+              if (found.isActive === false) {
+                setIsNotFound(true);
+                return null;
+              }
               setIsNotFound(false);
               return found;
             }
@@ -457,6 +466,10 @@ export default function App() {
         const updated = updatedArtists.find(
           (a) => a.id === prev.id || (prev.nameKo && a.nameKo === prev.nameKo)
         );
+        if (updated && updated.isActive === false) {
+          setIsNotFound(true);
+          return null;
+        }
         return updated || prev;
       });
     });
@@ -542,6 +555,11 @@ export default function App() {
             a => a.id === canonicalId || getArtistSlug(a) === slug || (a.nameKo && slug.includes(a.nameKo))
           );
           if (found) {
+            if (found.isActive === false) {
+              setSelectedArtist(null);
+              setIsNotFound(true);
+              return;
+            }
             setSelectedArtist(found);
             return;
           }
@@ -553,7 +571,7 @@ export default function App() {
             return;
           }
           const cached = getCachedArtistBySlug(slug);
-          if (cached) {
+          if (cached && cached.isActive !== false) {
             setSelectedArtist(cached);
             return;
           }
@@ -577,7 +595,7 @@ export default function App() {
           const found = artists.find(
             a => a.id === slug || a.id === `artist-${slug}` || getArtistSlug(a) === slug || (a.nameKo && a.nameKo.toLowerCase() === slug)
           ) || getCachedArtistBySlug(slug);
-          if (found) {
+          if (found && found.isActive !== false) {
             setIsNotFound(false);
             setSelectedArtist(found);
             return;
