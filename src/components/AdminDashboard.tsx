@@ -58,7 +58,7 @@ import {
   updateArtistBioInDb
 } from '../services/artistService';
 import { saveNewsToDb, deleteNewsFromDb } from '../services/newsService';
-import { subscribeCompanyInfo, saveCompanyInfo, DEFAULT_COMPANY_INFO } from '../services/companyService';
+import { saveCompanyInfo, DEFAULT_COMPANY_INFO } from '../services/companyService';
 import { changeMasterPassword } from '../services/adminAuthService';
 import {
   subscribeToInquiries,
@@ -101,18 +101,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // Company Information Management State
   const [companyForm, setCompanyForm] = useState<CompanyInfo>(initialCompanyInfo || DEFAULT_COMPANY_INFO);
+  const [isCompanyFormDirty, setIsCompanyFormDirty] = useState(false);
   const [isSavingCompany, setIsSavingCompany] = useState(false);
   const [companySaveSuccess, setCompanySaveSuccess] = useState(false);
   const [companySaveError, setCompanySaveError] = useState('');
 
-  // Subscribe to real-time company settings updates
+  // Keep companyForm synced with authoritative Firestore data from App.tsx when not actively editing
   useEffect(() => {
-    const unsub = subscribeCompanyInfo((info) => {
-      setCompanyForm(info);
-      if (onUpdateCompanyInfo) onUpdateCompanyInfo(info);
-    });
-    return () => unsub();
-  }, [onUpdateCompanyInfo]);
+    if (initialCompanyInfo && !isCompanyFormDirty) {
+      setCompanyForm(initialCompanyInfo);
+    }
+  }, [initialCompanyInfo, isCompanyFormDirty]);
+
+  const updateCompanyField = <K extends keyof CompanyInfo>(field: K, value: CompanyInfo[K]) => {
+    setIsCompanyFormDirty(true);
+    setCompanySaveSuccess(false);
+    setCompanySaveError('');
+    setCompanyForm((prev) => ({ ...prev, [field]: value }));
+  };
 
   // Password Change Management State
   const [currentPassword, setCurrentPassword] = useState('');
@@ -234,32 +240,51 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Save company information to Firestore (settings/company)
   const handleSaveCompanyInfo = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    setIsSavingCompany(true);
+    if (isSavingCompany) return;
+
     setCompanySaveError('');
     setCompanySaveSuccess(false);
 
+    if (!companyForm.companyName.trim() || !companyForm.brandName.trim() || !companyForm.email.trim()) {
+      setCompanySaveError('회사명, 브랜드명, 공식 이메일은 필수 입력 항목입니다.');
+      return;
+    }
+    if (!companyForm.businessNumber.trim() || !companyForm.entertainmentRegistration.trim() || !companyForm.address.trim()) {
+      setCompanySaveError('사업자등록번호, 대중문화예술기획업 등록번호, 본사 주소(국문)를 입력해주세요.');
+      return;
+    }
+
+    setIsSavingCompany(true);
+
     try {
-      await saveCompanyInfo(companyForm);
+      const verifiedInfo = await saveCompanyInfo(companyForm);
+      setCompanyForm(verifiedInfo);
+      setIsCompanyFormDirty(false);
+      if (onUpdateCompanyInfo) {
+        onUpdateCompanyInfo(verifiedInfo);
+      }
       setCompanySaveSuccess(true);
-      showToast('회사 정보(COMPANY INFORMATION)가 저장되어 실시간 반영되었습니다.');
+      showToast('회사 정보(COMPANY INFORMATION)가 Firebase에 저장되어 실시간 반영되었습니다.');
       setTimeout(() => setCompanySaveSuccess(false), 4000);
     } catch (err: any) {
       console.error('Failed to save company info:', err);
+      setCompanySaveSuccess(false);
       setCompanySaveError(
-        '회사 정보 저장 중 오류가 발생했습니다: ' +
-          (err?.message || '잠시 후 다시 시도해주세요.')
+        err?.message || '회사 정보 저장 중 오류가 발생했습니다. 네트워크 또는 Firebase 연결 상태를 확인해주세요.'
       );
+      showToast('⚠️ 회사 정보 저장에 실패했습니다.');
     } finally {
       setIsSavingCompany(false);
     }
   };
 
-  // Reset company information form to defaults
+  // Reset company information form to defaults (local form only; requires clicking Save to persist)
   const handleResetCompanyToDefault = () => {
-    setCompanyForm(DEFAULT_COMPANY_INFO);
+    setIsCompanyFormDirty(true);
+    setCompanyForm({ ...DEFAULT_COMPANY_INFO });
     setCompanySaveSuccess(false);
     setCompanySaveError('');
-    showToast('기본 정보로 입력창이 초기화되었습니다. 상단의 [저장] 버튼을 누르면 확정됩니다.');
+    showToast('기본값으로 입력창이 채워졌습니다. 실제 반영하려면 [저장] 버튼을 눌러주세요.');
   };
 
   // Handle administrator password change
@@ -1844,9 +1869,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         회사명 / 상호명 *
                       </label>
                       <input
+                        id="input-company-name"
                         type="text"
                         value={companyForm.companyName}
-                        onChange={(e) => setCompanyForm({ ...companyForm, companyName: e.target.value })}
+                        onChange={(e) => updateCompanyField('companyName', e.target.value)}
                         placeholder="예: ㈜TK Company (티케이컴퍼니)"
                         className="w-full bg-[#161926] border border-white/10 px-3 py-2 text-white focus:outline-none focus:border-sky-400 font-mono"
                         required
@@ -1861,9 +1887,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         브랜드명 *
                       </label>
                       <input
+                        id="input-company-brand"
                         type="text"
                         value={companyForm.brandName}
-                        onChange={(e) => setCompanyForm({ ...companyForm, brandName: e.target.value })}
+                        onChange={(e) => updateCompanyField('brandName', e.target.value)}
                         placeholder="예: TK MANAGEMENT (티케이 매니지먼트)"
                         className="w-full bg-[#161926] border border-white/10 px-3 py-2 text-white focus:outline-none focus:border-sky-400 font-mono"
                         required
@@ -1878,9 +1905,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         대표이사 (CEO)
                       </label>
                       <input
+                        id="input-company-ceo"
                         type="text"
                         value={companyForm.ceo}
-                        onChange={(e) => setCompanyForm({ ...companyForm, ceo: e.target.value })}
+                        onChange={(e) => updateCompanyField('ceo', e.target.value)}
                         placeholder="대표이사"
                         className="w-full bg-[#161926] border border-white/10 px-3 py-2 text-white focus:outline-none focus:border-sky-400 font-mono"
                       />
@@ -1891,9 +1919,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         개인정보보호책임자 (CPO) *
                       </label>
                       <input
+                        id="input-company-privacy-officer"
                         type="text"
                         value={companyForm.privacyOfficer}
-                        onChange={(e) => setCompanyForm({ ...companyForm, privacyOfficer: e.target.value })}
+                        onChange={(e) => updateCompanyField('privacyOfficer', e.target.value)}
                         placeholder="예: 개인정보보호 담당 부서"
                         className="w-full bg-[#161926] border border-white/10 px-3 py-2 text-white focus:outline-none focus:border-sky-400 font-mono"
                         required
@@ -1905,9 +1934,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         사업자등록번호 *
                       </label>
                       <input
+                        id="input-company-business-number"
                         type="text"
                         value={companyForm.businessNumber}
-                        onChange={(e) => setCompanyForm({ ...companyForm, businessNumber: e.target.value })}
+                        onChange={(e) => updateCompanyField('businessNumber', e.target.value)}
                         placeholder="예: 291-88-03353"
                         className="w-full bg-[#161926] border border-white/10 px-3 py-2 text-white focus:outline-none focus:border-sky-400 font-mono"
                         required
@@ -1919,13 +1949,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         대중문화예술기획업 등록번호 *
                       </label>
                       <input
+                        id="input-company-entertainment-reg"
                         type="text"
                         value={companyForm.entertainmentRegistration}
-                        onChange={(e) => setCompanyForm({ ...companyForm, entertainmentRegistration: e.target.value })}
-                        placeholder="예: 제2025-서울강남-0418호(등록대기중)"
+                        onChange={(e) => updateCompanyField('entertainmentRegistration', e.target.value)}
+                        placeholder="예: 제24109-2026-000067호"
                         className="w-full bg-[#161926] border border-white/10 px-3 py-2 text-white focus:outline-none focus:border-sky-400 font-mono"
                         required
                       />
+                      <span className="text-[10px] text-gray-500 mt-0.5 block">
+                        회사소개 페이지 및 홈페이지 하단(Footer)에 동일하게 노출됩니다.
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -1942,9 +1976,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         본사 주소 (국문) *
                       </label>
                       <input
+                        id="input-company-address"
                         type="text"
                         value={companyForm.address}
-                        onChange={(e) => setCompanyForm({ ...companyForm, address: e.target.value })}
+                        onChange={(e) => updateCompanyField('address', e.target.value)}
                         placeholder="예: 서울특별시 마포구 마포나루길 442 마포인트 3층"
                         className="w-full bg-[#161926] border border-white/10 px-3 py-2 text-white focus:outline-none focus:border-sky-400 font-mono"
                         required
@@ -1956,9 +1991,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         본사 주소 (영문 Address)
                       </label>
                       <input
+                        id="input-company-address-en"
                         type="text"
                         value={companyForm.addressEn || ''}
-                        onChange={(e) => setCompanyForm({ ...companyForm, addressEn: e.target.value })}
+                        onChange={(e) => updateCompanyField('addressEn', e.target.value)}
                         placeholder="예: 3F Mapoint, 442 Maponaru-gil, Mapo-gu, Seoul, Korea"
                         className="w-full bg-[#161926] border border-white/10 px-3 py-2 text-white focus:outline-none focus:border-sky-400 font-mono"
                       />
@@ -1969,9 +2005,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         공식 이메일 (캐스팅 / 섭외 상시 접수 EMAIL) *
                       </label>
                       <input
+                        id="input-company-email"
                         type="email"
                         value={companyForm.email}
-                        onChange={(e) => setCompanyForm({ ...companyForm, email: e.target.value })}
+                        onChange={(e) => updateCompanyField('email', e.target.value)}
                         placeholder="예: taz0206@naver.com"
                         className="w-full bg-[#161926] border border-white/10 px-3 py-2 text-white focus:outline-none focus:border-sky-400 font-mono"
                         required
@@ -1995,9 +2032,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         영문 슬로건 (Slogan EN)
                       </label>
                       <input
+                        id="input-company-slogan-en"
                         type="text"
                         value={companyForm.sloganEn || ''}
-                        onChange={(e) => setCompanyForm({ ...companyForm, sloganEn: e.target.value })}
+                        onChange={(e) => updateCompanyField('sloganEn', e.target.value)}
                         placeholder="예: YOUR NEXT SCENE. STARTS HERE."
                         className="w-full bg-[#161926] border border-white/10 px-3 py-2 text-white focus:outline-none focus:border-sky-400 font-mono"
                       />
@@ -2008,9 +2046,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         국문 슬로건 (Slogan KO)
                       </label>
                       <input
+                        id="input-company-slogan-ko"
                         type="text"
                         value={companyForm.sloganKo || ''}
-                        onChange={(e) => setCompanyForm({ ...companyForm, sloganKo: e.target.value })}
+                        onChange={(e) => updateCompanyField('sloganKo', e.target.value)}
                         placeholder="예: 새로운 얼굴을 발견하고, 배우의 다음 장면을 만들어가는 프리미엄 액터스 매니지먼트."
                         className="w-full bg-[#161926] border border-white/10 px-3 py-2 text-white focus:outline-none focus:border-sky-400"
                       />
@@ -2021,9 +2060,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         회사 상세 소개 문구 / 미션 설명
                       </label>
                       <textarea
+                        id="input-company-description"
                         rows={3}
                         value={companyForm.description}
-                        onChange={(e) => setCompanyForm({ ...companyForm, description: e.target.value })}
+                        onChange={(e) => updateCompanyField('description', e.target.value)}
                         placeholder="회사 소개 및 지향점 입력"
                         className="w-full bg-[#161926] border border-white/10 px-3 py-2 text-white focus:outline-none focus:border-sky-400 leading-relaxed"
                       />
@@ -2034,9 +2074,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         저작권 표기 문구 (Copyright)
                       </label>
                       <input
+                        id="input-company-copyright"
                         type="text"
                         value={companyForm.copyright || ''}
-                        onChange={(e) => setCompanyForm({ ...companyForm, copyright: e.target.value })}
+                        onChange={(e) => updateCompanyField('copyright', e.target.value)}
                         placeholder="예: © 2026 TK Company Co., Ltd. All Rights Reserved."
                         className="w-full bg-[#161926] border border-white/10 px-3 py-2 text-white focus:outline-none focus:border-sky-400 font-mono"
                       />

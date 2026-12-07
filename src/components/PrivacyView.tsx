@@ -298,7 +298,7 @@ export const PrivacyView: React.FC<PrivacyViewProps> = ({
               회사는 개인정보 보호와 관련한 업무를 수행하고 개인정보와 관련한 이용자의 고충을 처리하기 위한 책임체계를 운영합니다.
             </p>
             <div className="bg-[#161A26] border border-white/5 p-4 rounded text-xs space-y-1.5 font-mono text-gray-300">
-              <div>• 개인정보 보호책임자: 개인정보보호 담당 부서</div>
+              <div>• 개인정보 보호책임자: {companyInfo.privacyOfficer || '개인정보보호 담당 부서'}</div>
               <div>• 이메일: {companyInfo.email || 'taz0206@naver.com'}</div>
             </div>
             <p className="text-xs text-gray-300">

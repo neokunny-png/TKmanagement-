@@ -94,9 +94,9 @@ export const TermsView: React.FC<TermsViewProps> = ({
             </h2>
             <p>회사는 다음과 같이 대중문화예술기획업을 영위하고 있습니다.</p>
             <div className="bg-[#161A26] border border-white/5 p-4 rounded text-xs space-y-1.5 font-mono text-gray-300">
-              <div>• 상호: ㈜TK Company (티케이컴퍼니)</div>
+              <div>• 상호: {companyInfo.companyName || '㈜TK Company (티케이컴퍼니)'}</div>
               <div>• 사업자등록번호: {companyInfo.businessNumber || '291-88-03353'}</div>
-              <div>• 대중문화예술기획업 등록: {companyInfo.entertainmentRegistration || '제2025-서울강남-0418호(등록대기중)'}</div>
+              <div>• 대중문화예술기획업 등록번호: {companyInfo.entertainmentRegistration || '제24109-2026-000067호'}</div>
               <div>• 홈페이지: https://www.tkm.kr/</div>
             </div>
             <p className="text-[11px] text-gray-400">

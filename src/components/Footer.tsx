@@ -155,7 +155,7 @@ export const Footer: React.FC<FooterProps> = ({
             </div>
             <div>대표이사 : {companyInfo.ceo || '조태경'}</div>
             <div>사업자등록번호 : {companyInfo.businessNumber || '291-88-03353'}</div>
-            <div>대중문화예술기획업 등록 : {companyInfo.entertainmentRegistration || '제2025-서울강남-0418호(등록대기중)'}</div>
+            <div>대중문화예술기획업 등록번호 : {companyInfo.entertainmentRegistration || '제24109-2026-000067호'}</div>
 
             {/* Legal Links */}
             <div className="pt-2.5 flex items-center space-x-2 text-xs font-medium">
@@ -198,7 +198,7 @@ export const Footer: React.FC<FooterProps> = ({
         {/* Bottom Bar */}
         <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-[11px] text-gray-400">
           <div>
-            © TK MANAGEMENT. All rights reserved.
+            {companyInfo.copyright || '© TK MANAGEMENT. All rights reserved.'}
           </div>
 
           <div className="flex items-center space-x-6">

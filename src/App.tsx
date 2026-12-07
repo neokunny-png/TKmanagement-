@@ -19,7 +19,13 @@ import { Artist, NewsArticle, CompanyInfo } from './types';
 import { NEWS_ARTICLES } from './data/news';
 import { subscribeArtists, getCachedArtists, getCachedArtistBySlug, getArtistsOnce, saveCachedArtists } from './services/artistService';
 import { subscribeNews, getNewsOnce } from './services/newsService';
-import { subscribeCompanyInfo, DEFAULT_COMPANY_INFO } from './services/companyService';
+import {
+  subscribeCompanyInfo,
+  DEFAULT_COMPANY_INFO,
+  getCachedCompanyInfo,
+  saveCachedCompanyInfo,
+  getCompanyInfoOnce,
+} from './services/companyService';
 import { applyPageSEO, getArtistSlug, mapSlugToArtistId } from './lib/seo';
 
 type ActiveMobileView = 'home' | 'about' | 'audition' | 'contact' | 'terms' | 'privacy' | 'management' | 'actor-agency' | 'actor-management-company';
@@ -112,7 +118,7 @@ export default function App() {
   const [artists, setArtists] = useState<Artist[]>(() => getCachedArtists() ?? []);
   const [hasLoadedArtistsFromDb, setHasLoadedArtistsFromDb] = useState<boolean>(false);
   const [newsList, setNewsList] = useState<NewsArticle[]>(NEWS_ARTICLES);
-  const [companyInfo, setCompanyInfo] = useState<CompanyInfo>(DEFAULT_COMPANY_INFO);
+  const [companyInfo, setCompanyInfo] = useState<CompanyInfo>(() => getCachedCompanyInfo() ?? DEFAULT_COMPANY_INFO);
   const [activeSection, setActiveSection] = useState<string>(() => initialRoute.activeSection);
   const [canonicalView, setCanonicalView] = useState<string>(() =>
     initialRoute.activeSection === 'hero' ? 'home' : initialRoute.activeSection
@@ -417,9 +423,14 @@ export default function App() {
         console.warn('[TK] News Firestore listener note:', err);
       }
     );
-    const unsubCompany = subscribeCompanyInfo((updatedCompany) => {
-      setCompanyInfo(updatedCompany);
-    });
+    const unsubCompany = subscribeCompanyInfo(
+      (updatedCompany) => {
+        setCompanyInfo(updatedCompany);
+      },
+      (err) => {
+        console.warn('[TK] Company info Firestore listener note:', err);
+      }
+    );
 
     return () => {
       unsubArtists();
@@ -799,13 +810,15 @@ export default function App() {
 
   const handleRefreshData = async () => {
     try {
-      const [freshArtists, freshNews] = await Promise.all([
+      const [freshArtists, freshNews, freshCompany] = await Promise.all([
         getArtistsOnce(),
         getNewsOnce(),
+        getCompanyInfoOnce(),
       ]);
       setHasLoadedArtistsFromDb(true);
       setArtists(freshArtists);
       setNewsList(freshNews);
+      setCompanyInfo(freshCompany);
     } catch (err) {
       console.warn('[TK] Refresh from Firestore note:', err);
     }
@@ -907,6 +920,7 @@ export default function App() {
               <div className="hidden md:block">
                 <AboutSection
                   artistCount={artists.filter(a => a.isActive).length}
+                  companyInfo={companyInfo}
                   id="about"
                   isStandalone={canonicalView === 'about' && !selectedArtist && !isNotFound}
                   onNavigate={handleNavigate}
@@ -998,6 +1012,7 @@ export default function App() {
             {activeMobileView === 'about' && (
               <AboutSection
                 artistCount={artists.filter(a => a.isActive).length}
+                companyInfo={companyInfo}
                 id="about-mobile"
                 isMobileView={true}
                 onNavigate={handleNavigate}
@@ -1137,12 +1152,15 @@ export default function App() {
       )}
 
       {/* Admin Dashboard */}
-      {isAdminOpen && (
+      {isAdminAuthenticated && isAdminOpen && (
         <AdminDashboard
           artists={artists}
           newsList={newsList}
           companyInfo={companyInfo}
-          onUpdateCompanyInfo={setCompanyInfo}
+          onUpdateCompanyInfo={(updated) => {
+            setCompanyInfo(updated);
+            saveCachedCompanyInfo(updated);
+          }}
           adminIdentifier={adminIdentifier}
           onClose={() => setIsAdminOpen(false)}
           onLogout={handleLogoutAdmin}

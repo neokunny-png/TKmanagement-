@@ -841,7 +841,7 @@ export function buildSectionHtml(baseHtml: string, section: StaticPageConfig): s
         <div class="bg-[#161A26] p-4 border border-white/5 rounded text-xs space-y-1 font-mono">
           <div>• 상호: ㈜TK Company (티케이컴퍼니) / 브랜드명: TK매니지먼트 (TK MANAGEMENT)</div>
           <div>• 사업자등록번호: 291-88-03353</div>
-          <div>• 대중문화예술기획업 등록: 제2025-서울강남-0418호(등록대기중)</div>
+          <div>• 대중문화예술기획업 등록: 제24109-2026-000067호</div>
           <div>• 주소: 서울특별시 마포구 마포나루길 442, 마포인트 3층</div>
           <div>• 공식 이메일: taz0206@naver.com</div>
         </div>
@@ -915,7 +915,7 @@ export function buildSectionHtml(baseHtml: string, section: StaticPageConfig): s
         <div class="bg-[#161A26] p-4 border border-white/5 rounded text-xs space-y-1 font-mono">
           <div>• 법인 상호: ㈜TK Company (티케이컴퍼니) / 브랜드명: TK매니지먼트 (TK MANAGEMENT)</div>
           <div>• 사업자등록번호: 291-88-03353</div>
-          <div>• 대중문화예술기획업 등록: 제2025-서울강남-0418호(등록대기중)</div>
+          <div>• 대중문화예술기획업 등록: 제24109-2026-000067호</div>
           <div>• 소재지: 서울특별시 마포구 마포나루길 442, 마포인트 3층</div>
           <div>• 공식 이메일: taz0206@naver.com</div>
         </div>
@@ -1069,7 +1069,7 @@ export function buildSectionHtml(baseHtml: string, section: StaticPageConfig): s
           <div>• 회사명: ㈜TK Company (티케이컴퍼니)</div>
           <div>• 브랜드명: TK매니지먼트 (TK MANAGEMENT)</div>
           <div>• 사업자등록번호: 291-88-03353</div>
-          <div>• 대중문화예술기획업 등록: 제2025-서울강남-0418호(등록대기중)</div>
+          <div>• 대중문화예술기획업 등록: 제24109-2026-000067호</div>
           <div>• 주소: 서울특별시 마포구 마포나루길 442, 마포인트 3층</div>
           <div>• 공식 이메일: taz0206@naver.com</div>
         </div>
@@ -1176,7 +1176,7 @@ export function buildSectionHtml(baseHtml: string, section: StaticPageConfig): s
         </div>
         <div class="bg-[#161A26] p-4 border border-white/5">
           <h2 class="text-sky-400 font-mono uppercase font-bold mb-1">REGISTRATION (사업자 정보)</h2>
-          <p class="text-white font-mono">291-88-03353 · 제2025-서울강남-0418호(등록대기중)</p>
+          <p class="text-white font-mono">291-88-03353 · 제24109-2026-000067호</p>
         </div>
       </section>
 
@@ -1270,7 +1270,7 @@ export function buildSectionHtml(baseHtml: string, section: StaticPageConfig): s
         <div class="bg-[#161A26] p-4 border border-white/5 rounded text-xs space-y-1 font-mono">
           <div>• 상호: ㈜TK Company (티케이컴퍼니)</div>
           <div>• 사업자등록번호: 291-88-03353</div>
-          <div>• 대중문화예술기획업 등록: 제2025-서울강남-0418호(등록대기중)</div>
+          <div>• 대중문화예술기획업 등록: 제24109-2026-000067호</div>
           <div>• 홈페이지: https://www.tkm.kr/</div>
         </div>
       </div>

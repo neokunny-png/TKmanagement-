@@ -46,40 +46,146 @@ function generateSalt(length = 16): string {
     .join('');
 }
 
-/**
- * Verifies whether the provided passcode is valid.
- * Checks Firestore settings/admin_auth hash if set; otherwise falls back to DEFAULT_PASSCODES.
- */
-export async function verifyMasterPasscode(inputPasscode: string): Promise<boolean> {
-  const cleaned = inputPasscode.trim();
-  if (!cleaned) return false;
+export type PasscodeVerifyErrorCode =
+  | 'empty-input'
+  | 'wrong-password'
+  | 'quota-exceeded'
+  | 'permission-denied'
+  | 'network-error'
+  | 'unknown-error';
 
+export interface PasscodeVerifyResult {
+  success: boolean;
+  errorCode?: PasscodeVerifyErrorCode;
+  firebaseCode?: string;
+  message?: string;
+}
+
+function classifyAuthFirestoreError(err: any): PasscodeVerifyResult {
+  const code = String(err?.code || '').toLowerCase();
+  const message = String(err?.message || '').toLowerCase();
+
+  if (code.includes('resource-exhausted') || message.includes('quota')) {
+    return {
+      success: false,
+      errorCode: 'quota-exceeded',
+      firebaseCode: 'resource-exhausted',
+      message:
+        'Firebase 일일 데이터베이스 읽기 할당량이 초과되어 관리자 인증 정보를 조회할 수 없습니다. 할당량 초기화(매일 태평양 표준시 00:00) 후 또는 Firebase 요금제 확인 후 다시 시도해주세요.',
+    };
+  }
+
+  if (code.includes('permission-denied') || message.includes('missing or insufficient permissions')) {
+    return {
+      success: false,
+      errorCode: 'permission-denied',
+      firebaseCode: 'permission-denied',
+      message:
+        'Firestore 보안 규칙 권한 오류로 관리자 인증 정보를 조회할 수 없습니다. 데이터베이스 권한 설정을 확인해주세요.',
+    };
+  }
+
+  if (
+    code.includes('unavailable') ||
+    code.includes('failed-precondition') ||
+    message.includes('offline') ||
+    message.includes('network') ||
+    message.includes('시간이 초과')
+  ) {
+    return {
+      success: false,
+      errorCode: 'network-error',
+      firebaseCode: code || 'unavailable',
+      message:
+        '네트워크 또는 Firebase 서버 연결이 원활하지 않아 관리자 인증 정보를 조회할 수 없습니다. 연결 상태를 확인한 후 다시 시도해주세요.',
+    };
+  }
+
+  return {
+    success: false,
+    errorCode: 'unknown-error',
+    firebaseCode: code || 'unknown',
+    message: '관리자 인증 정보를 확인하는 중 오류가 발생했습니다. 잠시 후 다시 시도해주세요.',
+  };
+}
+
+/**
+ * Verifies the provided master passcode against Firestore settings/admin_auth
+ * and returns a structured result distinguishing wrong passwords from Firestore/network errors.
+ */
+export async function verifyMasterPasscodeWithDetails(
+  inputPasscode: string
+): Promise<PasscodeVerifyResult> {
+  const cleaned = inputPasscode.trim();
+  if (!cleaned) {
+    return {
+      success: false,
+      errorCode: 'empty-input',
+      message: '관리자 마스터 비밀번호를 입력해주세요.',
+    };
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return classifyAuthFirestoreError({ code: 'unavailable', message: 'offline' });
+  }
+
+  const READ_TIMEOUT_MS = 10000;
   try {
     const authDocRef = doc(db, SETTINGS_COLLECTION, AUTH_DOC_ID);
-    const docSnap = await getDoc(authDocRef);
+    const docSnap = await Promise.race([
+      getDoc(authDocRef),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => {
+          const timeoutErr: any = new Error('Firestore 인증 조회 응답 시간이 초과되었습니다.');
+          timeoutErr.code = 'unavailable';
+          reject(timeoutErr);
+        }, READ_TIMEOUT_MS)
+      ),
+    ]);
 
     if (docSnap.exists()) {
       const data = docSnap.data();
       if (data && data.passwordHash && data.salt) {
         const computed = await sha256(data.salt + cleaned);
         if (computed === data.passwordHash) {
-          return true;
+          return { success: true };
         }
         // Also test lowercased version if user entered case-insensitively
         const computedLower = await sha256(data.salt + cleaned.toLowerCase());
         if (computedLower === data.passwordHash) {
-          return true;
+          return { success: true };
         }
-        return false;
+        return {
+          success: false,
+          errorCode: 'wrong-password',
+          message: '비밀번호가 일치하지 않습니다. 대소문자 및 입력값을 다시 확인해주세요.',
+        };
       }
     }
-  } catch (err) {
-    console.warn('[TK] Admin passcode check Firestore note:', err);
-  }
 
-  // Fallback to default passcodes if custom password has not been established yet
-  const cleanedLower = cleaned.toLowerCase();
-  return DEFAULT_PASSCODES.includes(cleanedLower);
+    // Fallback to default passcodes ONLY when custom password document does not exist yet
+    const cleanedLower = cleaned.toLowerCase();
+    if (DEFAULT_PASSCODES.includes(cleanedLower)) {
+      return { success: true };
+    }
+
+    return {
+      success: false,
+      errorCode: 'wrong-password',
+      message: '비밀번호가 일치하지 않습니다. 다시 확인해주세요.',
+    };
+  } catch (err: any) {
+    console.warn('[TK Auth] Firestore admin_auth verification failed:', err?.code || 'unknown');
+    return classifyAuthFirestoreError(err);
+  }
+}
+
+/**
+ * Boolean wrapper kept for compatibility.
+ */
+export async function verifyMasterPasscode(inputPasscode: string): Promise<boolean> {
+  const result = await verifyMasterPasscodeWithDetails(inputPasscode);
+  return result.success;
 }
 
 /**
@@ -99,9 +205,15 @@ export async function changeMasterPassword(
     return { success: false, message: '현재 비밀번호를 입력해주세요.' };
   }
 
-  const isCurrentValid = await verifyMasterPasscode(currentPass);
-  if (!isCurrentValid) {
-    return { success: false, message: '현재 비밀번호가 올바르지 않습니다.' };
+  const verification = await verifyMasterPasscodeWithDetails(currentPass);
+  if (!verification.success) {
+    return {
+      success: false,
+      message:
+        verification.errorCode === 'wrong-password'
+          ? '현재 비밀번호가 올바르지 않습니다.'
+          : verification.message || '현재 비밀번호 확인에 실패했습니다.',
+    };
   }
 
   // 2. Validate new password length (minimum 8 characters)
@@ -111,7 +223,7 @@ export async function changeMasterPassword(
 
   // 3. Validate confirmation match
   if (newPass !== confirmPass) {
-    return { success: false, message: '새 비밀번호가 일치하지 않습니다.' };
+    return { success: false, message: '새 비밀번호와 확인 비밀번호가 일치하지 않습니다.' };
   }
 
   // 4. Generate salt and hash
@@ -132,11 +244,15 @@ export async function changeMasterPassword(
     );
 
     return { success: true, message: '관리자 비밀번호가 변경되었습니다.' };
-  } catch (err) {
-    console.error('[TK] Failed to update admin password in Firestore:', err);
+  } catch (err: any) {
+    console.error('[TK Auth] Failed to update admin password in Firestore:', err?.code || 'unknown');
+    const classified = classifyAuthFirestoreError(err);
     return {
       success: false,
-      message: '비밀번호 변경 중 네트워크 오류가 발생했습니다. 잠시 후 다시 시도해주세요.',
+      message:
+        classified.errorCode === 'quota-exceeded' || classified.errorCode === 'permission-denied'
+          ? classified.message || '비밀번호 변경 권한 또는 할당량 오류가 발생했습니다.'
+          : '비밀번호 변경 중 네트워크 오류가 발생했습니다. 잠시 후 다시 시도해주세요.',
     };
   }
 }

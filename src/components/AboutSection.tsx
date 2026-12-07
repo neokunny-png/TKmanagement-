@@ -1,8 +1,12 @@
 import React from 'react';
 import { Compass, Sparkles, Film, Award } from 'lucide-react';
 
+import { CompanyInfo } from '../types';
+import { DEFAULT_COMPANY_INFO } from '../services/companyService';
+
 interface AboutSectionProps {
   artistCount: number;
+  companyInfo?: CompanyInfo;
   id?: string;
   isMobileView?: boolean;
   isStandalone?: boolean;
@@ -11,11 +15,13 @@ interface AboutSectionProps {
 
 export const AboutSection: React.FC<AboutSectionProps> = ({
   artistCount,
+  companyInfo,
   id = 'about',
   isMobileView = false,
   isStandalone = false,
   onNavigate,
 }) => {
+  const resolvedCompanyInfo = companyInfo ?? DEFAULT_COMPANY_INFO;
   const HeadingTag = (isStandalone || isMobileView) ? 'h1' : 'h2';
   const pillars = [
     {
@@ -71,8 +77,8 @@ export const AboutSection: React.FC<AboutSectionProps> = ({
           </div>
           <div className="mt-6 md:mt-0 max-w-md">
             <p className="text-sm sm:text-base text-gray-300 font-light leading-relaxed">
-              TK MANAGEMENT는 배우의 가능성을 발견하고 각자의 개성과 매력을 가장 잘 보여줄 수 있는
-              새로운 장면을 만들어가는 프리미엄 배우 매니지먼트입니다.
+              {companyInfo?.description ||
+                'TK MANAGEMENT는 배우의 가능성을 발견하고 각자의 개성과 매력을 가장 잘 보여줄 수 있는 새로운 장면을 만들어가는 프리미엄 배우 매니지먼트입니다.'}
             </p>
           </div>
         </div>
@@ -164,8 +170,41 @@ export const AboutSection: React.FC<AboutSectionProps> = ({
             })}
           </div>
 
+          {/* Company Basic Information */}
+          <div className="mt-12 p-5 sm:p-6 bg-[#111319] border border-white/10">
+            <div className="text-[11px] font-mono tracking-widest text-sky-400 uppercase mb-3">
+              COMPANY INFORMATION · 회사 기본 정보
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 text-xs font-mono">
+              <div>
+                <span className="text-gray-500 block text-[10px] mb-0.5">법인명</span>
+                <span className="text-white font-semibold">
+                  {resolvedCompanyInfo.companyName || DEFAULT_COMPANY_INFO.companyName}
+                </span>
+              </div>
+              <div>
+                <span className="text-gray-500 block text-[10px] mb-0.5">대표이사</span>
+                <span className="text-gray-200">
+                  {resolvedCompanyInfo.ceo || DEFAULT_COMPANY_INFO.ceo}
+                </span>
+              </div>
+              <div>
+                <span className="text-gray-500 block text-[10px] mb-0.5">사업자등록번호</span>
+                <span className="text-gray-200">
+                  {resolvedCompanyInfo.businessNumber || DEFAULT_COMPANY_INFO.businessNumber}
+                </span>
+              </div>
+              <div>
+                <span className="text-gray-500 block text-[10px] mb-0.5">대중문화예술기획업 등록번호</span>
+                <span className="text-gray-200 break-words">
+                  {resolvedCompanyInfo.entertainmentRegistration || DEFAULT_COMPANY_INFO.entertainmentRegistration}
+                </span>
+              </div>
+            </div>
+          </div>
+
           {/* Internal Links to Management & Agency Guides */}
-          <div className="mt-12 pt-8 border-t border-white/10 flex flex-wrap items-center justify-between gap-4 text-xs font-mono text-gray-400">
+          <div className="mt-8 pt-8 border-t border-white/10 flex flex-wrap items-center justify-between gap-4 text-xs font-mono text-gray-400">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <span className="text-sky-400 font-bold">매니지먼트 안내:</span>
               <a

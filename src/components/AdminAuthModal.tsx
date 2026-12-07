@@ -12,7 +12,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import { TKLogoMark } from './TKLogo';
-import { verifyMasterPasscode } from '../services/adminAuthService';
+import { verifyMasterPasscodeWithDetails } from '../services/adminAuthService';
 
 interface AdminAuthModalProps {
   isOpen: boolean;
@@ -30,6 +30,7 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
   const [rememberSession, setRememberSession] = useState(true);
   const [isVerifyingPasscode, setIsVerifyingPasscode] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [errorCodeBadge, setErrorCodeBadge] = useState('');
 
   if (!isOpen) return null;
 
@@ -37,15 +38,17 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
     if (e) e.preventDefault();
     if (!passcode.trim()) {
       setErrorMessage('관리자 마스터 비밀번호를 입력해주세요.');
+      setErrorCodeBadge('');
       return;
     }
 
     setIsVerifyingPasscode(true);
     setErrorMessage('');
+    setErrorCodeBadge('');
 
     try {
-      const isValid = await verifyMasterPasscode(passcode);
-      if (isValid) {
+      const result = await verifyMasterPasscodeWithDetails(passcode);
+      if (result.success) {
         if (rememberSession) {
           try {
             sessionStorage.setItem('tk_admin_auth', 'true');
@@ -53,13 +56,16 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
             sessionStorage.setItem('tk_admin_email', 'Master Administrator');
           } catch {}
         }
+        setPasscode('');
         onSuccess('passcode', 'Master Administrator');
       } else {
-        setErrorMessage('비밀번호가 일치하지 않습니다. 다시 확인해주세요.');
-        setIsVerifyingPasscode(false);
+        setErrorMessage(result.message || '비밀번호가 일치하지 않습니다. 다시 확인해주세요.');
+        setErrorCodeBadge(result.firebaseCode || '');
       }
     } catch {
       setErrorMessage('인증 확인 중 오류가 발생했습니다. 다시 시도해주세요.');
+      setErrorCodeBadge('');
+    } finally {
       setIsVerifyingPasscode(false);
     }
   };
@@ -103,7 +109,14 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
         {errorMessage && (
           <div className="p-3 bg-red-950/50 border border-red-800/80 text-red-300 text-xs flex items-start space-x-2 animate-in fade-in">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span className="leading-tight">{errorMessage}</span>
+            <div className="space-y-1">
+              <span className="leading-tight block">{errorMessage}</span>
+              {errorCodeBadge && (
+                <span className="text-[10px] font-mono text-red-400/90 block">
+                  진단 코드: {errorCodeBadge}
+                </span>
+              )}
+            </div>
           </div>
         )}
 
@@ -124,6 +137,7 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
                 onChange={(e) => {
                   setPasscode(e.target.value);
                   if (errorMessage) setErrorMessage('');
+                  if (errorCodeBadge) setErrorCodeBadge('');
                 }}
                 placeholder="관리자 보안 패스코드를 입력하세요"
                 autoFocus

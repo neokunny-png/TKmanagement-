@@ -580,9 +580,9 @@ export const SeoGuideView: React.FC<SeoGuideViewProps> = ({
               </p>
               <div className="bg-[#161A26] border border-white/5 p-5 rounded text-xs space-y-2 font-mono text-gray-300">
                 <div>• 상호: {companyInfo.companyName || '㈜TK Company (티케이컴퍼니)'}</div>
-                <div>• 브랜드명: TK매니지먼트 (TK MANAGEMENT / 티케이매니지먼트)</div>
+                <div>• 브랜드명: {companyInfo.brandName || 'TK매니지먼트 (TK MANAGEMENT / 티케이매니지먼트)'}</div>
                 <div>• 사업자등록번호: {companyInfo.businessNumber || '291-88-03353'}</div>
-                <div>• 대중문화예술기획업 등록: {companyInfo.entertainmentRegistration || '제2025-서울강남-0418호(등록대기중)'}</div>
+                <div>• 대중문화예술기획업 등록번호: {companyInfo.entertainmentRegistration || '제24109-2026-000067호'}</div>
                 <div>• 주소: {companyInfo.address || '서울특별시 마포구 마포나루길 442, 마포인트 3층'}</div>
                 <div>• 이메일: {companyInfo.email || 'taz0206@naver.com'}</div>
               </div>
@@ -857,9 +857,9 @@ export const SeoGuideView: React.FC<SeoGuideViewProps> = ({
             </p>
             <div className="bg-[#161A26] border border-white/5 p-5 rounded text-xs space-y-2 font-mono text-gray-300">
               <div>• 법인 상호: {companyInfo.companyName || '㈜TK Company (티케이컴퍼니)'}</div>
-              <div>• 브랜드명: TK매니지먼트 (TK MANAGEMENT / 티케이매니지먼트)</div>
+              <div>• 브랜드명: {companyInfo.brandName || 'TK매니지먼트 (TK MANAGEMENT / 티케이매니지먼트)'}</div>
               <div>• 사업자등록번호: {companyInfo.businessNumber || '291-88-03353'}</div>
-              <div>• 대중문화예술기획업 등록: {companyInfo.entertainmentRegistration || '제2025-서울강남-0418호(등록대기중)'}</div>
+              <div>• 대중문화예술기획업 등록번호: {companyInfo.entertainmentRegistration || '제24109-2026-000067호'}</div>
               <div>• 소재지: {companyInfo.address || '서울특별시 마포구 마포나루길 442, 마포인트 3층'}</div>
               <div>• 공식 이메일: {companyInfo.email || 'taz0206@naver.com'}</div>
             </div>
