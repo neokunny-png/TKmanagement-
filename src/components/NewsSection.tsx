@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import { Newspaper, Calendar, ArrowRight, X, Pin, Sparkles, User } from 'lucide-react';
-import { NewsArticle } from '../types';
+import { NewsArticle, Artist } from '../types';
+import { getArtistSlug } from '../lib/seo';
 
 interface NewsSectionProps {
   newsList: NewsArticle[];
+  artists?: Artist[];
   isStandalone?: boolean;
   onNavigate?: (sectionId: string) => void;
   onSelectArtistSlug?: (slug: string) => void;
@@ -11,6 +13,7 @@ interface NewsSectionProps {
 
 export const NewsSection: React.FC<NewsSectionProps> = ({
   newsList,
+  artists = [],
   isStandalone = false,
   onNavigate,
   onSelectArtistSlug,
@@ -186,57 +189,43 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
         <div className="mt-12 pt-8 border-t border-white/10 max-w-5xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs font-mono text-gray-400">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             <span className="text-sky-400 font-bold">소속 배우 프로필:</span>
-            <a
-              href="/artists/choi-eunseo"
-              onClick={(e) => {
-                if (onSelectArtistSlug) {
-                  e.preventDefault();
-                  onSelectArtistSlug('choi-eunseo');
-                }
-              }}
-              className="hover:text-white transition-colors"
-            >
-              최은서 배우
-            </a>
-            <span className="text-gray-600">·</span>
-            <a
-              href="/artists/lee-eunsoo"
-              onClick={(e) => {
-                if (onSelectArtistSlug) {
-                  e.preventDefault();
-                  onSelectArtistSlug('lee-eunsoo');
-                }
-              }}
-              className="hover:text-white transition-colors"
-            >
-              이은수 배우
-            </a>
-            <span className="text-gray-600">·</span>
-            <a
-              href="/artists/park-minwook"
-              onClick={(e) => {
-                if (onSelectArtistSlug) {
-                  e.preventDefault();
-                  onSelectArtistSlug('park-minwook');
-                }
-              }}
-              className="hover:text-white transition-colors"
-            >
-              박민욱 배우
-            </a>
-            <span className="text-gray-600">·</span>
-            <a
-              href="/artists/park-hyunjin"
-              onClick={(e) => {
-                if (onSelectArtistSlug) {
-                  e.preventDefault();
-                  onSelectArtistSlug('park-hyunjin');
-                }
-              }}
-              className="hover:text-white transition-colors"
-            >
-              박현진 배우
-            </a>
+            {artists.filter((a) => a.isActive !== false).length > 0 ? (
+              artists
+                .filter((a) => a.isActive !== false)
+                .map((artist, idx) => {
+                  const slug = getArtistSlug(artist) || artist.id;
+                  return (
+                    <React.Fragment key={artist.id}>
+                      {idx > 0 && <span className="text-gray-600">·</span>}
+                      <a
+                        href={`/artists/${slug}`}
+                        onClick={(e) => {
+                          if (onSelectArtistSlug) {
+                            e.preventDefault();
+                            onSelectArtistSlug(slug);
+                          }
+                        }}
+                        className="hover:text-white transition-colors"
+                      >
+                        {artist.nameKo} 배우
+                      </a>
+                    </React.Fragment>
+                  );
+                })
+            ) : (
+              <a
+                href="/artists"
+                onClick={(e) => {
+                  if (onNavigate) {
+                    e.preventDefault();
+                    onNavigate('artists');
+                  }
+                }}
+                className="hover:text-white transition-colors"
+              >
+                소속 배우 전체 보기
+              </a>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">

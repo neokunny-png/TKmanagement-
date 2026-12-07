@@ -77,7 +77,9 @@ export const SeoGuideView: React.FC<SeoGuideViewProps> = ({
         </a>
       </div>
       <p className="text-xs sm:text-sm text-gray-300 leading-relaxed">
-        현재 TK매니지먼트에는 고유한 개성과 연기 스펙트럼을 지닌 4명의 공식 소속 배우가 활동하고 있습니다. 각 배우의 상세 프로필과 출연 작품(필모그래피)을 확인하실 수 있습니다.
+        {activeArtists.length > 0
+          ? `현재 TK매니지먼트에는 고유한 개성과 연기 스펙트럼을 지닌 ${activeArtists.length}명의 공식 소속 배우가 활동하고 있습니다. 각 배우의 상세 프로필과 출연 작품(필모그래피)을 확인하실 수 있습니다.`
+          : '현재 TK매니지먼트 소속 배우 페이지에서 활동 중인 배우들의 상세 프로필과 출연 작품(필모그래피)을 확인하실 수 있습니다.'}
       </p>
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
         {activeArtists.map((artist) => {
@@ -272,7 +274,9 @@ export const SeoGuideView: React.FC<SeoGuideViewProps> = ({
                 </a>
               </div>
               <p className="text-xs sm:text-sm text-gray-300 leading-relaxed">
-                현재 TK매니지먼트에는 각기 다른 매력과 연기 색깔을 지닌 4명의 공식 소속 배우가 활발히 활동하고 있습니다. 이름을 선택하시면 각 배우의 상세 프로필과 출연 작품을 확인하실 수 있습니다.
+                {activeArtists.length > 0
+                  ? `현재 TK매니지먼트에는 각기 다른 매력과 연기 색깔을 지닌 ${activeArtists.length}명의 공식 소속 배우가 활발히 활동하고 있습니다. 이름을 선택하시면 각 배우의 상세 프로필과 출연 작품을 확인하실 수 있습니다.`
+                  : '소속 배우 전체 프로필 페이지(/artists)에서 현재 등록된 배우들의 상세 프로필과 출연 작품을 확인하실 수 있습니다.'}
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
                 {activeArtists.map((artist) => {
@@ -281,7 +285,6 @@ export const SeoGuideView: React.FC<SeoGuideViewProps> = ({
                     'choi-eunseo': '영화, 드라마, 광고, 뮤직비디오 등 다양한 매체에서 폭넓은 캐릭터를 소화하는 배우',
                     'lee-eunsoo': '연극 무대와 공연 현장을 통해 탄탄한 연기 호흡과 깊이 있는 표현력을 보여주는 배우',
                     'park-minwook': '개성 있는 마스크와 안정적인 존재감으로 다양한 작품과 캐스팅 기회를 넓혀가는 배우',
-                    'park-hyunjin': '맑고 다채로운 이미지와 신선한 에너지로 작품 활동 영역을 확장해 나가고 있는 배우',
                   };
                   return (
                     <a
@@ -374,14 +377,24 @@ export const SeoGuideView: React.FC<SeoGuideViewProps> = ({
               <div className="flex flex-wrap items-center gap-3">
                 <span className="text-gray-500">주요 바로가기:</span>
                 <a href="/artists" onClick={(e) => { e.preventDefault(); onNavigate('artists'); }} className="text-sky-400 hover:underline">/artists</a>
-                <span>·</span>
-                <a href="/artists/choi-eunseo" onClick={(e) => { e.preventDefault(); const a = activeArtists.find(x => getArtistSlug(x) === 'choi-eunseo'); if (a) onSelectArtist(a); }} className="text-sky-400 hover:underline">최은서</a>
-                <span>·</span>
-                <a href="/artists/lee-eunsoo" onClick={(e) => { e.preventDefault(); const a = activeArtists.find(x => getArtistSlug(x) === 'lee-eunsoo'); if (a) onSelectArtist(a); }} className="text-sky-400 hover:underline">이은수</a>
-                <span>·</span>
-                <a href="/artists/park-minwook" onClick={(e) => { e.preventDefault(); const a = activeArtists.find(x => getArtistSlug(x) === 'park-minwook'); if (a) onSelectArtist(a); }} className="text-sky-400 hover:underline">박민욱</a>
-                <span>·</span>
-                <a href="/artists/park-hyunjin" onClick={(e) => { e.preventDefault(); const a = activeArtists.find(x => getArtistSlug(x) === 'park-hyunjin'); if (a) onSelectArtist(a); }} className="text-sky-400 hover:underline">박현진</a>
+                {activeArtists.map((artist) => {
+                  const slug = getArtistSlug(artist);
+                  return (
+                    <React.Fragment key={artist.id}>
+                      <span>·</span>
+                      <a
+                        href={`/artists/${slug}`}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          onSelectArtist(artist);
+                        }}
+                        className="text-sky-400 hover:underline"
+                      >
+                        {artist.nameKo}
+                      </a>
+                    </React.Fragment>
+                  );
+                })}
                 <span>·</span>
                 <a href="/audition" onClick={(e) => { e.preventDefault(); onNavigate('audition'); }} className="text-sky-400 hover:underline">오디션</a>
                 <span>·</span>
@@ -595,7 +608,9 @@ export const SeoGuideView: React.FC<SeoGuideViewProps> = ({
                 </a>
               </div>
               <p className="text-xs sm:text-sm text-gray-300 leading-relaxed">
-                현재 TK매니지먼트에는 고유한 개성과 연기 스펙트럼을 지닌 4명의 공식 소속 배우가 활동하고 있습니다.
+                {activeArtists.length > 0
+                  ? `현재 TK매니지먼트에는 고유한 개성과 연기 스펙트럼을 지닌 ${activeArtists.length}명의 공식 소속 배우가 활동하고 있습니다.`
+                  : '소속 배우 페이지(/artists)에서 현재 활동 중인 공식 소속 배우 프로필을 확인하실 수 있습니다.'}
               </p>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
                 {activeArtists.map((artist) => {
@@ -662,7 +677,11 @@ export const SeoGuideView: React.FC<SeoGuideViewProps> = ({
                 >
                   <span className="text-[10px] font-mono text-sky-400 uppercase block mb-1">ARTISTS</span>
                   <div className="text-sm font-bold text-white group-hover:text-sky-300 mb-1">현재 소속 배우 확인 →</div>
-                  <p className="text-xs text-gray-400">최은서·이은수·박민욱·박현진 프로필</p>
+                  <p className="text-xs text-gray-400">
+                    {activeArtists.length > 0
+                      ? `${activeArtists.map((a) => a.nameKo).join('·')} 프로필`
+                      : '공식 소속 배우 프로필'}
+                  </p>
                 </a>
 
                 <a
@@ -866,7 +885,9 @@ export const SeoGuideView: React.FC<SeoGuideViewProps> = ({
               </a>
             </div>
             <p className="text-xs sm:text-sm text-gray-300 leading-relaxed">
-              현재 TK매니지먼트에 소속된 4명의 공식 아티스트(최은서, 이은수, 박민욱, 박현진) 프로필과 분야별 출연 작품 정보를 확인하실 수 있습니다.
+              {activeArtists.length > 0
+                ? `현재 TK매니지먼트에 소속된 ${activeArtists.length}명의 공식 아티스트(${activeArtists.map((a) => a.nameKo).join(', ')}) 프로필과 분야별 출연 작품 정보를 확인하실 수 있습니다.`
+                : 'TK매니지먼트 소속 배우 페이지(/artists)에서 아티스트 프로필과 분야별 출연 작품 정보를 확인하실 수 있습니다.'}
             </p>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
               {activeArtists.map((artist) => {

@@ -1,11 +1,16 @@
 import {
   collection,
   doc,
+  getDoc,
   setDoc,
   updateDoc,
   deleteDoc,
   onSnapshot,
   getDocs,
+  query,
+  limit,
+  arrayUnion,
+  arrayRemove,
   Unsubscribe
 } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
@@ -16,12 +21,15 @@ import { isValidArtistImageUrl, getOfficialActorStaticImage } from '../utils/art
 import { STATIC_OFFICIAL_ARTISTS } from '../data/artists';
 
 const COLLECTION_NAME = 'artists';
+const SETTINGS_COLLECTION = 'settings';
+const ARTISTS_STATE_DOC = 'artists_state';
 
 /**
  * Returns canonical artist ID to ensure absolute consistency across platforms
  */
 export function getCanonicalArtistId(idOrKo: string, nameEn?: string): string {
-  const str = `${idOrKo || ''} ${nameEn || ''}`.toLowerCase();
+  const rawId = (idOrKo || '').trim();
+  const str = `${rawId} ${nameEn || ''}`.toLowerCase();
 
   // Official actor IDs (4 official actors only)
   if (str.includes('박민욱') || str.includes('minwook') || str.includes('park-minwook')) {
@@ -37,6 +45,11 @@ export function getCanonicalArtistId(idOrKo: string, nameEn?: string): string {
     return 'artist-park-hyunjin';
   }
 
+  // If this is already a persisted non-timestamp artist doc ID (e.g. artist-kim-test or artist-kim-test-1234), preserve it
+  if (rawId && rawId.startsWith('artist-') && rawId.length > 7 && !/^artist-\d{10,}$/.test(rawId)) {
+    return rawId;
+  }
+
   // Generate canonical ID from English name if provided (e.g. "KANG JAE WOO" -> "artist-kang-jae-woo")
   if (nameEn && nameEn.trim()) {
     const slug = nameEn.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
@@ -45,11 +58,11 @@ export function getCanonicalArtistId(idOrKo: string, nameEn?: string): string {
     }
   }
 
-  if (idOrKo && idOrKo.startsWith('artist-') && idOrKo.length > 7) {
-    return idOrKo;
+  if (rawId && rawId.startsWith('artist-') && rawId.length > 7) {
+    return rawId;
   }
 
-  return idOrKo || `artist-${Date.now()}`;
+  return rawId || `artist-${Date.now()}`;
 }
 
 /**
@@ -525,6 +538,21 @@ export async function saveArtistToDb(
     handleFirestoreError(error, OperationType.WRITE, `${COLLECTION_NAME}/${cleanId}`);
   }
 
+  // Ensure artists_state marks collection initialized and clears any prior deletedId tombstone if intentionally added
+  try {
+    await setDoc(
+      doc(db, SETTINGS_COLLECTION, ARTISTS_STATE_DOC),
+      {
+        initialized: true,
+        deletedIds: arrayRemove(cleanId),
+        updatedAt: Date.now(),
+      },
+      { merge: true }
+    );
+  } catch (stateErr) {
+    console.warn('[TK] artists_state update note on save:', stateErr);
+  }
+
   const resultArtist: Artist = {
     ...artistWithUrl,
     id: cleanId,
@@ -548,37 +576,75 @@ export async function saveArtistToDb(
   return resultArtist;
 }
 
-export const CACHE_KEY_ARTISTS = 'tk_cached_artists_v5';
+export const CACHE_KEY_ARTISTS = 'tk_cached_artists_v6';
 
-// One-time purge of all stale localStorage keys
+// One-time purge of all stale localStorage keys (including legacy v5 that held static fallback actors)
 if (typeof window !== 'undefined') {
   try {
-    ['tk_cached_artists', 'tk_cached_artists_v1', 'tk_cached_artists_v2', 'tk_cached_artists_v3', 'tk_cached_artists_v4', 'cached_artists'].forEach(k => {
+    [
+      'tk_cached_artists',
+      'tk_cached_artists_v1',
+      'tk_cached_artists_v2',
+      'tk_cached_artists_v3',
+      'tk_cached_artists_v4',
+      'tk_cached_artists_v5',
+      'cached_artists',
+    ].forEach((k) => {
       localStorage.removeItem(k);
     });
   } catch {}
 }
 
 /**
- * Strictly reads an actor from localStorage cache by slug.
- * Retains ONLY the 4 official actors (최은서, 이은수, 박민욱, 박현진).
- * CRITICAL MANDATE: NEVER defaults to cachedArtists[0] or any other actor!
- * If not found, returns null so the caller falls back to verified OFFICIAL_ACTORS data.
+ * Reads cached artists array from localStorage (secondary loading helper only, never authoritative).
+ * Returns null if no verified Firestore cache exists yet.
+ */
+export function getCachedArtists(): Artist[] | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(CACHE_KEY_ARTISTS);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    return parsed.filter((item: any) => Boolean(item && item.id && item.nameKo));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Removes a deleted artist immediately from localStorage cache.
+ */
+export function removeCachedArtist(artistId: string): void {
+  if (typeof window === 'undefined' || !artistId) return;
+  try {
+    const current = getCachedArtists();
+    if (!current) return;
+    const cleanTarget = artistId.toLowerCase().trim();
+    const cleanSlugTarget = cleanTarget.replace(/^artist-/, '');
+    const filtered = current.filter((item) => {
+      const itemId = (item.id || '').toLowerCase().trim();
+      const itemSlug = itemId.replace(/^artist-/, '');
+      return itemId !== cleanTarget && itemSlug !== cleanSlugTarget;
+    });
+    localStorage.setItem(CACHE_KEY_ARTISTS, JSON.stringify(filtered));
+  } catch (err) {
+    console.warn('[TK] Failed to remove artist from cache:', err);
+  }
+}
+
+/**
+ * Reads an actor from localStorage cache by slug (only returns actors present in Firestore-synced cache).
+ * NEVER falls back to static/deleted actors.
  */
 export function getCachedArtistBySlug(slug: string): Artist | null {
   if (!slug || typeof window === 'undefined') return null;
   const cleanSlug = slug.toLowerCase().trim();
 
   try {
-    const raw = localStorage.getItem(CACHE_KEY_ARTISTS);
-    if (!raw) return null;
-    const list = JSON.parse(raw);
-    if (!Array.isArray(list)) return null;
+    const valid = getCachedArtists();
+    if (!valid || valid.length === 0) return null;
 
-    // Filter to valid artist items
-    const valid = list.filter((item: any) => Boolean(item && (item.id || item.nameKo)));
-
-    // Match strictly by slug, canonical ID, or exact Korean name
     const found = valid.find((item: any) => {
       const itemSlug = (item.slug || '').toLowerCase().trim();
       const itemId = (item.id || '').toLowerCase().trim();
@@ -602,7 +668,6 @@ export function getCachedArtistBySlug(slug: string): Artist | null {
 
     if (!found) return null;
 
-    // Use valid Firestore profileImageUrl if present, otherwise fallback to official static image only for official actors
     const validUrl = isValidArtistImageUrl(found.profileImageUrl)
       ? found.profileImageUrl
       : (cleanSlug in OFFICIAL_ACTOR_IMAGES ? OFFICIAL_ACTOR_IMAGES[cleanSlug] : null);
@@ -619,7 +684,7 @@ export function getCachedArtistBySlug(slug: string): Artist | null {
 }
 
 /**
- * Saves normalized artists to localStorage cache safely
+ * Saves normalized Firestore-verified artists to localStorage cache safely
  */
 export function saveCachedArtists(artists: Artist[]): void {
   if (typeof window === 'undefined' || !Array.isArray(artists)) return;
@@ -643,10 +708,78 @@ export function saveCachedArtists(artists: Artist[]): void {
   }
 }
 
+let seedInitPromise: Promise<void> | null = null;
+
 /**
- * Deduplicates and normalizes artist records.
- * Supports expanding roster beyond the 4 official actors (최은서, 이은수, 박민욱, 박현진, 강재우, etc.).
- * Duplicates for the same canonical actor are safely merged and cleaned.
+ * One-time initial seeding check guarded by `settings/artists_state`.
+ * - If `settings/artists_state.initialized === true`, NEVER re-seeds (even if 0 actors remain).
+ * - If `artists` collection already contains documents (e.g. production DB where some actors were deleted),
+ *   records `initialized: true` WITHOUT adding missing static actors back.
+ * - Only seeds STATIC_OFFICIAL_ARTISTS when BOTH `artists` collection is completely empty AND `artists_state` does not exist.
+ */
+export function ensureInitialArtistsSeeded(): Promise<void> {
+  if (seedInitPromise) return seedInitPromise;
+
+  seedInitPromise = (async () => {
+    try {
+      const stateRef = doc(db, SETTINGS_COLLECTION, ARTISTS_STATE_DOC);
+      const stateSnap = await getDoc(stateRef);
+      if (stateSnap.exists() && stateSnap.data()?.initialized === true) {
+        return;
+      }
+
+      const artistsSnap = await getDocs(query(collection(db, COLLECTION_NAME), limit(50)));
+      if (!artistsSnap.empty) {
+        const existingIds = new Set<string>();
+        artistsSnap.forEach((d) => {
+          existingIds.add(d.id);
+          const canonical = getCanonicalArtistId(d.id, `${d.data()?.nameKo || ''} ${d.data()?.nameEn || ''}`);
+          existingIds.add(canonical);
+        });
+        const missingOfficialIds = STATIC_OFFICIAL_ARTISTS
+          .map((a) => a.id)
+          .filter((id) => !existingIds.has(id));
+
+        await setDoc(
+          stateRef,
+          {
+            initialized: true,
+            deletedIds: missingOfficialIds,
+            updatedAt: Date.now(),
+          },
+          { merge: true }
+        );
+        return;
+      }
+
+      // Fresh empty database: seed initial official artists once
+      for (const staticArtist of STATIC_OFFICIAL_ARTISTS) {
+        const payload = sanitizeArtistForFirestore(staticArtist);
+        await setDoc(doc(db, COLLECTION_NAME, staticArtist.id), payload);
+      }
+
+      await setDoc(
+        stateRef,
+        {
+          initialized: true,
+          deletedIds: [],
+          seededAt: Date.now(),
+          updatedAt: Date.now(),
+        },
+        { merge: true }
+      );
+      console.log('[TK] Initial official artists seeded once to Firestore.');
+    } catch (err) {
+      console.warn('[TK] Initial seed check note:', err);
+    }
+  })();
+
+  return seedInitPromise;
+}
+
+/**
+ * Deduplicates and normalizes artist records strictly from Firestore data.
+ * NEVER injects deleted or missing static actors back into the roster.
  */
 export function normalizeArtists(rawItems: Artist[]): { normalized: Artist[]; duplicatesToDelete: string[] } {
   const groupMap = new Map<string, Artist[]>();
@@ -661,29 +794,31 @@ export function normalizeArtists(rawItems: Artist[]): { normalized: Artist[]; du
 
   for (const item of rawItems) {
     const canonicalKey = getCanonicalArtistId(item.id || '', `${item.nameKo} ${item.nameEn}`);
-    if (!groupMap.has(canonicalKey)) {
-      groupMap.set(canonicalKey, []);
+    const groupKey = OFFICIAL_CANONICAL_IDS.has(canonicalKey) ? canonicalKey : (item.id || canonicalKey);
+    if (!groupMap.has(groupKey)) {
+      groupMap.set(groupKey, []);
     }
-    groupMap.get(canonicalKey)!.push(item);
+    groupMap.get(groupKey)!.push(item);
   }
 
   const result: Artist[] = [];
 
-  for (const [canonicalId, group] of groupMap.entries()) {
-    const isOfficial = OFFICIAL_CANONICAL_IDS.has(canonicalId);
-    const slugFromId = canonicalId.replace('artist-', '').toLowerCase().trim();
+  for (const [groupKey, group] of groupMap.entries()) {
+    const isOfficial = OFFICIAL_CANONICAL_IDS.has(groupKey);
+    const slugFromId = groupKey.replace('artist-', '').toLowerCase().trim();
     const staticImageFallback = isOfficial ? getOfficialActorStaticImage(slugFromId) : null;
 
     if (group.length === 1) {
       const single = group[0];
-      const isMinwook = canonicalId === 'artist-park-minwook';
+      const preservedId = isOfficial ? groupKey : (single.id || groupKey);
+      const isMinwook = preservedId === 'artist-park-minwook';
       const safePhoto = isValidArtistImageUrl(single.profileImageUrl)
         ? single.profileImageUrl
         : (isValidArtistImageUrl(single.image) ? single.image : staticImageFallback);
 
       result.push({
         ...single,
-        id: canonicalId,
+        id: preservedId,
         nameKo: isMinwook ? '박민욱' : single.nameKo,
         nameEn: isMinwook ? 'PARK MIN WOOK' : single.nameEn,
         profileImageUrl: safePhoto,
@@ -698,7 +833,7 @@ export function normalizeArtists(rawItems: Artist[]): { normalized: Artist[]; du
       let score = 0;
       const hasRealPhoto = Boolean(isValidArtistImageUrl(item.profileImageUrl));
       if (hasRealPhoto) score += 100;
-      if (item.id === canonicalId) score += 50;
+      if (item.id === groupKey) score += 50;
       if (item.galleryImages && item.galleryImages.length > 0) score += item.galleryImages.length * 5;
       if (item.filmography && item.filmography.length > 0) score += item.filmography.length * 2;
       if (item.bio && item.bio.length > 0) score += 5;
@@ -710,11 +845,9 @@ export function normalizeArtists(rawItems: Artist[]): { normalized: Artist[]; du
     const master = scoredGroup[0].item;
     const secondaryList = scoredGroup.slice(1).map(s => s.item);
 
-    // Collect duplicates to delete from Firestore (do NOT delete the canonicalId doc)
+    // Collect duplicates to delete from Firestore (do NOT delete the canonical master doc)
     for (const sec of secondaryList) {
-      if (sec.id && sec.id !== canonicalId && sec.id !== master.id) {
-        duplicatesToDelete.push(sec.id);
-      } else if (sec.id && sec.id !== canonicalId) {
+      if (sec.id && sec.id !== groupKey && sec.id !== master.id) {
         duplicatesToDelete.push(sec.id);
       }
     }
@@ -734,13 +867,14 @@ export function normalizeArtists(rawItems: Artist[]): { normalized: Artist[]; du
       }
     }
 
-    const isMinwook = canonicalId === 'artist-park-minwook';
+    const preservedId = isOfficial ? groupKey : (master.id || groupKey);
+    const isMinwook = preservedId === 'artist-park-minwook';
     const masterRawPhoto = master.profileImageUrl || secondaryList.find(s => s.profileImageUrl)?.profileImageUrl || null;
     const masterSafePhoto = isValidArtistImageUrl(masterRawPhoto) ? masterRawPhoto : staticImageFallback;
 
     const mergedMaster: Artist = {
       ...master,
-      id: canonicalId,
+      id: preservedId,
       nameKo: isMinwook ? '박민욱' : master.nameKo,
       nameEn: isMinwook ? 'PARK MIN WOOK' : master.nameEn,
       profileImageUrl: masterSafePhoto,
@@ -762,14 +896,6 @@ export function normalizeArtists(rawItems: Artist[]): { normalized: Artist[]; du
     result.push(mergedMaster);
   }
 
-  // Always guarantee that all 4 official actors are present in the final roster
-  const existingIds = new Set(result.map(r => r.id));
-  for (const officialActor of STATIC_OFFICIAL_ARTISTS) {
-    if (!existingIds.has(officialActor.id)) {
-      result.push({ ...officialActor });
-    }
-  }
-
   // Sort by order ascending, then by nameKo
   result.sort((a, b) => {
     if ((a.order ?? 99) !== (b.order ?? 99)) {
@@ -781,90 +907,106 @@ export function normalizeArtists(rawItems: Artist[]): { normalized: Artist[]; du
   return { normalized: result, duplicatesToDelete };
 }
 
+function mapDocToArtist(docId: string, data: Record<string, any>): Artist {
+  const photoUrl = data.profileImageUrl || data.image || data.profileImage || null;
+
+  const rawGallery = Array.isArray(data.galleryImages) ? data.galleryImages : [];
+  const galleryImages = rawGallery
+    .map((g: any, idx: number) => ({
+      id: String(g.id || `photo-${idx}`),
+      url: String(g.url || ''),
+      order: typeof g.order === 'number' ? g.order : idx,
+      createdAt: g.createdAt || Date.now(),
+    }))
+    .filter((g: any) => Boolean(g.url))
+    .sort((a: any, b: any) => a.order - b.order);
+
+  return {
+    id: docId,
+    nameKo: data.nameKo || '',
+    nameEn: data.nameEn || '',
+    profileImageUrl: photoUrl,
+    image: photoUrl,
+    profileImage: photoUrl,
+    galleryImages,
+    birth: data.birth || '',
+    height: Number(data.height) || 0,
+    weight: data.weight ? Number(data.weight) : undefined,
+    specialty: Array.isArray(data.specialty) ? data.specialty : [],
+    education: data.education || '',
+    languages: Array.isArray(data.languages) ? data.languages : [],
+    agency: data.agency || 'TK MANAGEMENT (㈜TK Company)',
+    instagram: data.instagram || '',
+    showreelUrl: data.showreelUrl || '',
+    bio: data.bio || '',
+    filmography: Array.isArray(data.filmography) ? data.filmography : [],
+    career: Array.isArray(data.career) ? data.career : [],
+    awards: Array.isArray(data.awards) ? data.awards : [],
+    works: Array.isArray(data.works) ? data.works : [],
+    isActive: data.isActive !== undefined ? data.isActive : true,
+    order: typeof data.order === 'number' ? data.order : 99,
+    gender: data.gender === 'Female' ? 'Female' : 'Male',
+    createdAt: data.createdAt || Date.now(),
+    updatedAt: data.updatedAt || Date.now(),
+  };
+}
+
+const attemptedDuplicateDeletes = new Set<string>();
+
 /**
  * Real-time listener for artists collection from Firestore.
- * Automatically deduplicates and merges duplicate artist records, ensuring single source of truth.
+ * Uses Firestore as the sole authoritative source of truth.
  */
 export function subscribeArtists(
   onUpdate: (artists: Artist[]) => void,
   onError?: (error: Error) => void
 ): Unsubscribe {
-  const colRef = collection(db, COLLECTION_NAME);
+  const colQuery = query(collection(db, COLLECTION_NAME), limit(100));
 
   return onSnapshot(
-    colRef,
+    colQuery,
     (snapshot) => {
+      if (snapshot.empty) {
+        void ensureInitialArtistsSeeded();
+      } else if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem('tk_artists_seeded_v1', 'true');
+        } catch {}
+      }
+
       const items: Artist[] = [];
       snapshot.forEach((docSnap) => {
-        const data = docSnap.data();
-        const photoUrl = data.profileImageUrl || data.image || data.profileImage || null;
-
-        const rawGallery = Array.isArray(data.galleryImages) ? data.galleryImages : [];
-        const galleryImages = rawGallery
-          .map((g: any, idx: number) => ({
-            id: String(g.id || `photo-${idx}`),
-            url: String(g.url || ''),
-            order: typeof g.order === 'number' ? g.order : idx,
-            createdAt: g.createdAt || Date.now(),
-          }))
-          .filter((g: any) => Boolean(g.url))
-          .sort((a: any, b: any) => a.order - b.order);
-
-        const artist: Artist = {
-          id: docSnap.id,
-          nameKo: data.nameKo || '',
-          nameEn: data.nameEn || '',
-          profileImageUrl: photoUrl,
-          image: photoUrl,
-          profileImage: photoUrl,
-          galleryImages,
-          birth: data.birth || '',
-          height: Number(data.height) || 0,
-          weight: data.weight ? Number(data.weight) : undefined,
-          specialty: Array.isArray(data.specialty) ? data.specialty : [],
-          education: data.education || '',
-          languages: Array.isArray(data.languages) ? data.languages : [],
-          agency: data.agency || 'TK MANAGEMENT (㈜TK Company)',
-          instagram: data.instagram || '',
-          showreelUrl: data.showreelUrl || '',
-          bio: data.bio || '',
-          filmography: Array.isArray(data.filmography) ? data.filmography : [],
-          career: Array.isArray(data.career) ? data.career : [],
-          awards: Array.isArray(data.awards) ? data.awards : [],
-          works: Array.isArray(data.works) ? data.works : [],
-          isActive: data.isActive !== undefined ? data.isActive : true,
-          order: typeof data.order === 'number' ? data.order : 99,
-          gender: data.gender === 'Female' ? 'Female' : 'Male',
-          createdAt: data.createdAt || Date.now(),
-          updatedAt: data.updatedAt || Date.now(),
-        };
-        items.push(artist);
+        items.push(mapDocToArtist(docSnap.id, docSnap.data()));
       });
 
       const { normalized, duplicatesToDelete } = normalizeArtists(items);
 
-      // Asynchronously clean up duplicate stray documents from Firestore in the background
       if (duplicatesToDelete.length > 0) {
-        console.log('[TK] Cleaning up duplicate artist docs from Firestore:', duplicatesToDelete);
-        duplicatesToDelete.forEach(dupDocId => {
-          deleteDoc(doc(db, COLLECTION_NAME, dupDocId)).catch(err => {
-            console.warn('[TK] Duplicate cleanup note:', err);
+        const pendingDeletes = duplicatesToDelete.filter((id) => !attemptedDuplicateDeletes.has(id));
+        if (pendingDeletes.length > 0) {
+          console.log('[TK] Cleaning up duplicate artist docs from Firestore:', pendingDeletes);
+          pendingDeletes.forEach((dupDocId) => {
+            attemptedDuplicateDeletes.add(dupDocId);
+            deleteDoc(doc(db, COLLECTION_NAME, dupDocId)).catch((err) => {
+              console.warn('[TK] Duplicate cleanup note:', err);
+            });
           });
-        });
+        }
       }
 
-      // Cache verified normalized artists
       saveCachedArtists(normalized);
-
       onUpdate(normalized);
     },
     (error) => {
-      console.warn('[TK] Notice on artists subscription (falling back to static roster):', error);
+      console.warn('[TK] Artists Firestore subscription error:', error);
       if (onError) {
         onError(error);
       }
-      // Guarantee instant fallback to static official roster on subscription error/offline/quota limit
-      onUpdate([...STATIC_OFFICIAL_ARTISTS]);
+      // Never inject deleted/static actors on subscription error; fall back only to Firestore-synced cache if present
+      const cached = getCachedArtists();
+      if (cached) {
+        onUpdate(cached);
+      }
     }
   );
 }
@@ -874,54 +1016,15 @@ export function subscribeArtists(
  */
 export async function getArtistsOnce(): Promise<Artist[]> {
   try {
-    const colRef = collection(db, COLLECTION_NAME);
-    const snapshot = await getDocs(colRef);
+    await ensureInitialArtistsSeeded();
+    const colQuery = query(collection(db, COLLECTION_NAME), limit(100));
+    const snapshot = await getDocs(colQuery);
     const items: Artist[] = [];
     snapshot.forEach((docSnap) => {
-      const data = docSnap.data();
-      const photoUrl = data.profileImageUrl || data.image || data.profileImage || null;
-
-      const rawGallery = Array.isArray(data.galleryImages) ? data.galleryImages : [];
-      const galleryImages = rawGallery
-        .map((g: any, idx: number) => ({
-          id: String(g.id || `photo-${idx}`),
-          url: String(g.url || ''),
-          order: typeof g.order === 'number' ? g.order : idx,
-          createdAt: g.createdAt || Date.now(),
-        }))
-        .filter((g: any) => Boolean(g.url))
-        .sort((a: any, b: any) => a.order - b.order);
-
-      items.push({
-        id: docSnap.id,
-        nameKo: data.nameKo || '',
-        nameEn: data.nameEn || '',
-        profileImageUrl: photoUrl,
-        image: photoUrl,
-        profileImage: photoUrl,
-        galleryImages,
-        birth: data.birth || '',
-        height: Number(data.height) || 0,
-        weight: data.weight ? Number(data.weight) : undefined,
-        specialty: Array.isArray(data.specialty) ? data.specialty : [],
-        education: data.education || '',
-        languages: Array.isArray(data.languages) ? data.languages : [],
-        agency: data.agency || 'TK MANAGEMENT (㈜TK Company)',
-        instagram: data.instagram || '',
-        showreelUrl: data.showreelUrl || '',
-        bio: data.bio || '',
-        filmography: Array.isArray(data.filmography) ? data.filmography : [],
-        career: Array.isArray(data.career) ? data.career : [],
-        awards: Array.isArray(data.awards) ? data.awards : [],
-        works: Array.isArray(data.works) ? data.works : [],
-        isActive: data.isActive !== undefined ? data.isActive : true,
-        order: typeof data.order === 'number' ? data.order : 99,
-        gender: data.gender === 'Female' ? 'Female' : 'Male',
-        createdAt: data.createdAt || Date.now(),
-        updatedAt: data.updatedAt || Date.now(),
-      });
+      items.push(mapDocToArtist(docSnap.id, docSnap.data()));
     });
     const { normalized } = normalizeArtists(items);
+    saveCachedArtists(normalized);
     return normalized;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, COLLECTION_NAME);
@@ -949,24 +1052,115 @@ export async function updateArtistGalleryInDb(artistId: string, galleryImages: A
   }
 }
 
-/**
- * Delete an artist from Firestore by exact document ID
- */
-export async function deleteArtistFromDb(exactDocId: string): Promise<void> {
-  const docRef = doc(db, COLLECTION_NAME, exactDocId);
+function isFirebaseStorageUrl(url?: string | null): url is string {
+  return Boolean(
+    url &&
+      typeof url === 'string' &&
+      (url.includes('firebasestorage.googleapis.com') || url.includes('firebasestorage.app'))
+  );
+}
 
-  // Safely delete storage photos under artists/${exactDocId}/ if it existed
+/**
+ * Permanently deletes an artist from Firestore, cleans up only that artist's Firebase Storage files,
+ * records deletion tombstone in settings/artists_state, and purges localStorage cache.
+ */
+export async function deleteArtistFromDb(exactDocId: string, artistSnapshot?: Artist): Promise<void> {
+  const targetIdsToDelete = new Set<string>([exactDocId]);
+  const storageUrlsToDelete = new Set<string>();
+  const otherArtistsUrls = new Set<string>();
+
+  if (artistSnapshot) {
+    const repUrl = artistSnapshot.profileImageUrl || artistSnapshot.image || artistSnapshot.profileImage;
+    if (isFirebaseStorageUrl(repUrl)) storageUrlsToDelete.add(repUrl);
+    (artistSnapshot.galleryImages || []).forEach((g) => {
+      if (isFirebaseStorageUrl(g?.url)) storageUrlsToDelete.add(g.url);
+    });
+  }
+
+  // Inspect current Firestore docs to find any matching doc/alias and avoid touching URLs shared by other actors
+  try {
+    const snap = await getDocs(query(collection(db, COLLECTION_NAME), limit(100)));
+    snap.forEach((d) => {
+      const data = d.data();
+      const isTargetDoc = d.id === exactDocId || data?.id === exactDocId;
+      if (isTargetDoc) {
+        targetIdsToDelete.add(d.id);
+        const repUrl = data.profileImageUrl || data.image || data.profileImage;
+        if (isFirebaseStorageUrl(repUrl)) storageUrlsToDelete.add(repUrl);
+        if (Array.isArray(data.galleryImages)) {
+          data.galleryImages.forEach((g: any) => {
+            if (isFirebaseStorageUrl(g?.url)) storageUrlsToDelete.add(g.url);
+          });
+        }
+      } else {
+        const otherRep = data.profileImageUrl || data.image || data.profileImage;
+        if (isFirebaseStorageUrl(otherRep)) otherArtistsUrls.add(otherRep);
+        if (Array.isArray(data.galleryImages)) {
+          data.galleryImages.forEach((g: any) => {
+            if (isFirebaseStorageUrl(g?.url)) otherArtistsUrls.add(g.url);
+          });
+        }
+      }
+    });
+  } catch (scanErr) {
+    console.warn('[TK] Firestore pre-delete scan note:', scanErr);
+  }
+
+  // 1. Delete Storage files strictly linked to this deleted actor (never shared files or static assets)
+  for (const url of storageUrlsToDelete) {
+    if (otherArtistsUrls.has(url)) continue;
+    if (isStorageBucketUnreachable) break;
+    try {
+      await deleteObject(ref(storage, url));
+    } catch (e: any) {
+      if (e?.code === 'storage/retry-limit-exceeded' || e?.code === 'storage/unknown') {
+        isStorageBucketUnreachable = true;
+        break;
+      }
+      if (e?.code !== 'storage/object-not-found') {
+        console.warn('[TK] Storage URL delete warning:', e);
+      }
+    }
+  }
+
+  // Also ensure artists/${exactDocId}/profile.jpg is cleaned up if stored by path
   try {
     await deleteArtistPhoto(exactDocId);
   } catch (e) {
-    console.warn('Storage image delete warning:', e);
+    console.warn('[TK] Storage profile.jpg delete warning:', e);
   }
 
-  try {
-    await deleteDoc(docRef);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `${COLLECTION_NAME}/${exactDocId}`);
+  // 2. Delete Firestore artist document(s)
+  for (const docId of targetIdsToDelete) {
+    try {
+      await deleteDoc(doc(db, COLLECTION_NAME, docId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `${COLLECTION_NAME}/${docId}`);
+    }
   }
+
+  // 3. Persist deletion tombstone & initialized flag in settings/artists_state so actor is never re-seeded
+  const canonicalId = getCanonicalArtistId(
+    exactDocId,
+    `${artistSnapshot?.nameKo || ''} ${artistSnapshot?.nameEn || ''}`
+  );
+  const tombstones = Array.from(new Set([...targetIdsToDelete, canonicalId].filter(Boolean)));
+  try {
+    await setDoc(
+      doc(db, SETTINGS_COLLECTION, ARTISTS_STATE_DOC),
+      {
+        initialized: true,
+        deletedIds: arrayUnion(...tombstones),
+        updatedAt: Date.now(),
+      },
+      { merge: true }
+    );
+  } catch (stateErr) {
+    console.warn('[TK] artists_state update note on delete:', stateErr);
+  }
+
+  // 4. Purge from browser localStorage cache immediately
+  tombstones.forEach((id) => removeCachedArtist(id));
 }
 
 /**

@@ -655,9 +655,26 @@ export function applyPageSEO(
       config = SEO_PAGE_CONFIGS.notFound;
       dynamicSchema = null;
     }
-  } else if (view === 'artists' && availableArtists && availableArtists.length > 0) {
-    config = SEO_PAGE_CONFIGS.artists;
-    dynamicSchema = generateArtistsRosterJsonLd(availableArtists);
+  } else if (view === 'artists' && availableArtists) {
+    const activeNames = availableArtists
+      .filter((a) => a.isActive !== false && a.nameKo)
+      .map((a) => a.nameKo);
+    config = activeNames.length > 0
+      ? {
+          ...SEO_PAGE_CONFIGS.artists,
+          title: `TK매니지먼트 소속 배우 | ${activeNames.join('·')}`,
+          description: `TK매니지먼트 소속 배우 ${activeNames.join(', ')}의 프로필과 주요 경력 및 활동 정보를 확인하세요.`,
+          ogTitle: `TK매니지먼트 소속 배우 | ${activeNames.join('·')}`,
+          ogDescription: `TK매니지먼트 소속 배우 ${activeNames.join(', ')}의 프로필과 주요 경력 및 활동 정보를 확인하세요.`,
+        }
+      : {
+          ...SEO_PAGE_CONFIGS.artists,
+          title: 'TK매니지먼트 소속 배우',
+          description: 'TK매니지먼트 소속 배우의 프로필과 주요 경력 및 활동 정보를 확인하세요.',
+          ogTitle: 'TK매니지먼트 소속 배우',
+          ogDescription: 'TK매니지먼트 소속 배우의 프로필과 주요 경력 및 활동 정보를 확인하세요.',
+        };
+    dynamicSchema = generateArtistsRosterJsonLd(availableArtists.filter((a) => a.isActive !== false));
   } else {
     config = SEO_PAGE_CONFIGS[view] || SEO_PAGE_CONFIGS.home;
 

@@ -67,7 +67,6 @@ import {
   updateInquiryAdminNotesInDb
 } from '../services/inquiryService';
 import { getInquiryMailtoUrl, sendInquiryEmailNotification } from '../services/notificationService';
-import { ARTISTS } from '../data/artists';
 import { NEWS_ARTICLES } from '../data/news';
 import { TKLogoMark } from './TKLogo';
 import { AdminInquiriesTab } from './AdminInquiriesTab';
@@ -790,10 +789,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
     setIsSavingArtist(true);
     try {
-      const canonicalId = getCanonicalArtistId(
+      let canonicalId = getCanonicalArtistId(
         editingArtist.id || '',
         `${editingArtist.nameKo.trim()} ${editingArtist.nameEn.trim()}`
       );
+      if (isNewArtist && artists.some((a) => a.id === canonicalId)) {
+        canonicalId = `${canonicalId}-${Date.now().toString().slice(-4)}`;
+      }
 
       const parsedLangs = languagesInput
         .split(',')
@@ -849,7 +851,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setPhotoPreviewUrl(null);
       
       const updatedList = isNewArtist
-        ? [...artists, savedArtist]
+        ? [...artists.filter(a => a.id !== savedArtist.id), savedArtist]
         : artists.map(a => a.id === savedArtist.id ? savedArtist : a);
       
       if (onUpdateArtists) {
@@ -1207,7 +1209,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         }
         showToast(`"${title}" 보도자료가 삭제되었습니다.`);
       } else if (type === 'artist') {
-        await deleteArtistFromDb(id);
+        const targetArtist = artists.find(a => a.id === id);
+        await deleteArtistFromDb(id, targetArtist);
         if (onUpdateArtists) {
           onUpdateArtists(artists.filter(a => a.id !== id));
         }
@@ -1400,7 +1403,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/5">
-                    {artists.map((artist, idx) => (
+                    {artists.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="p-12 text-center text-gray-500 font-mono">
+                          등록된 배우가 없습니다. 상단의 "신규 배우 추가" 버튼을 눌러 등록하세요.
+                        </td>
+                      </tr>
+                    ) : (
+                      artists.map((artist, idx) => (
                       <tr key={artist.id} className="hover:bg-white/5 transition-colors">
                         <td className="p-3 text-center">
                           <div className="flex items-center justify-center space-x-1.5">
@@ -1505,7 +1515,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </button>
                         </td>
                       </tr>
-                    ))}
+                    ))
+                    )}
                   </tbody>
                 </table>
               </div>

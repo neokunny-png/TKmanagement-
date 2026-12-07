@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { ArrowRight, ChevronDown, Sparkles } from 'lucide-react';
 import { Artist } from '../types';
-import { ARTISTS } from '../data/artists';
 import { subscribeArtists } from '../services/artistService';
 import { resolveArtistRepresentativeImage } from '../utils/artistImageResolver';
 
@@ -19,23 +18,18 @@ export const Hero: React.FC<HeroProps> = ({
   isStandalone = true,
 }) => {
   const HeadingTag = isStandalone ? 'h1' : 'h2';
-  const [activeList, setActiveList] = useState<Artist[]>(() => {
-    if (propArtists && propArtists.length > 0) return propArtists;
-    return ARTISTS;
-  });
+  const [activeList, setActiveList] = useState<Artist[]>(() => propArtists ?? []);
 
   useEffect(() => {
-    if (propArtists && propArtists.length > 0) {
+    if (propArtists !== undefined) {
       setActiveList(propArtists);
     }
   }, [propArtists]);
 
   useEffect(() => {
-    if (!propArtists || propArtists.length === 0) {
+    if (propArtists === undefined) {
       const unsub = subscribeArtists((list) => {
-        if (list && list.length > 0) {
-          setActiveList(list);
-        }
+        setActiveList(Array.isArray(list) ? list : []);
       });
       return () => unsub();
     }

@@ -303,8 +303,11 @@ export function subscribeToInquiries(
       });
       notify();
     },
-    (error) => {
+    (error: any) => {
       console.error('[TK Inquiry] Error listening to inquiries collection:', error);
+      if (error?.code === 'resource-exhausted' || error?.code === 'unavailable') {
+        return;
+      }
       handleFirestoreError(error, OperationType.LIST, INQUIRIES_COLLECTION);
     }
   );

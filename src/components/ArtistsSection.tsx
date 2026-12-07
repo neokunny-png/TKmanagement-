@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { ArrowRight, UserCheck, Users } from 'lucide-react';
 import { Artist } from '../types';
 import { getArtistSlug, OFFICIAL_ACTOR_IMAGES } from '../lib/seo';
-import { STATIC_OFFICIAL_ARTISTS } from '../data/artists';
 
 import { isValidArtistImageUrl } from '../utils/artistImageResolver';
 
@@ -10,6 +9,7 @@ interface ArtistsSectionProps {
   artists: Artist[];
   onSelectArtist: (artist: Artist) => void;
   isStandalone?: boolean;
+  isLoading?: boolean;
 }
 
 /**
@@ -118,13 +118,12 @@ export const ArtistsSection: React.FC<ArtistsSectionProps> = ({
   artists,
   onSelectArtist,
   isStandalone = false,
+  isLoading = false,
 }) => {
   const [filter, setFilter] = useState<'ALL' | 'FEMALE' | 'MALE'>('ALL');
   const HeadingTag = isStandalone ? 'h1' : 'h2';
 
-  // Ground truth fallback: If artists is empty or null due to Firestore offline/quota error, strictly use STATIC_OFFICIAL_ARTISTS
-  const effectiveArtists = (Array.isArray(artists) && artists.length > 0) ? artists : STATIC_OFFICIAL_ARTISTS;
-  const activeArtists = effectiveArtists.filter((a) => a.isActive !== false);
+  const activeArtists = (Array.isArray(artists) ? artists : []).filter((a) => a.isActive !== false);
 
   const filteredArtists = activeArtists.filter((artist) => {
     if (filter === 'FEMALE') return artist.gender === 'Female';
@@ -189,8 +188,17 @@ export const ArtistsSection: React.FC<ArtistsSectionProps> = ({
           )}
         </div>
 
-        {/* 0 Artists State */}
-        {activeArtists.length === 0 ? (
+        {/* Loading / 0 Artists State */}
+        {isLoading && activeArtists.length === 0 ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8">
+            {[1, 2, 3].map((slot) => (
+              <div
+                key={slot}
+                className="aspect-[3/4] w-full bg-[#111319] border border-white/10 animate-pulse"
+              />
+            ))}
+          </div>
+        ) : activeArtists.length === 0 ? (
           <div
             id="empty-artists-state"
             className="py-24 px-6 text-center border border-dashed border-white/15 bg-white/[0.02] max-w-3xl mx-auto my-8"
